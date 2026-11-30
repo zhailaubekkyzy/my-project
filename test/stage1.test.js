@@ -5609,6 +5609,227 @@ async function runAllTests() {
     assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM conversations WHERE client_id = ?', [activeLead.id])).n), 1);
   });
 
+  // ---------- Живой лендинг, шаг 2: страница, вопросы после блоков, окошки «Под вас» ----------
+  const landExpert = await landingLogin('landing.expert@example.com');
+  const makeSeller = async (name) => {
+    const p = await projectService.createProject(landExpert.user.id, { name });
+    await db.run(`UPDATE projects SET status = 'active' WHERE id = ?`, [p.id]);
+    return db.get('SELECT * FROM projects WHERE id = ?', [p.id]);
+  };
+  const landSeller = await makeSeller('Лендинг Анны');
+  await db.run('UPDATE projects SET faq = ? WHERE id = ?', [JSON.stringify([{ q: 'Можно ли вернуть деньги?', a: 'Да, в течение 7 дней после оплаты.' }]), landSeller.id]);
+  const LAND_BLOCKS = [
+    { type: 'hero', fields: { badge: 'Онлайн-программа', title: 'Есть спокойно — без срывов', subtitle: 'Программа питания' },
+      question: { text: 'Что для вас сейчас главное?', options: [
+        { label: 'Перестать срываться', answer: 'Срывы — из-за голодного дня.', go: 'why', remember: { key: 'goal', value: 'evening' } },
+        { label: 'Похудеть без диет', answer: 'Через привычки, без запретов.', go: 'why', remember: { key: 'goal', value: 'nodiet' } }
+      ] } },
+    { type: 'why', fields: { title: 'Почему не работает сила воли', text: 'Питание держится на привычках.', items: [{ title: 'Голодный день', text: 'Пропущенный обед' }] } },
+    { type: 'inside', fields: { title: 'Что внутри', items: [] } },
+    { type: 'program', fields: { title: 'Программа', items: [{ title: 'Разбор дня', text: 'Меню' }, { title: 'Тарелка', text: 'Без запретов' }] },
+      question: { text: 'Сколько времени в день у вас есть?', options: [
+        { label: '10–15 минут', answer: 'Подойдёт «Сама».', go: 'pricing', remember: { key: 'time', value: '10' } },
+        { label: 'Около получаса', answer: 'Подойдёт «С Анной».', go: 'pricing' }
+      ] } },
+    { type: 'reviews', fields: {} },
+    { type: 'pricing', fields: { title: 'Выберите формат', items: [{ name: 'Сама', price: '24 900 ₸', points: ['4 недели'] }, { name: 'С Анной', price: '49 900 ₸', points: [] }] } },
+    { type: 'faq', fields: { title: 'Частые вопросы' } },
+    { type: 'book', fields: { title: 'Бесплатный разбор', text: '15 минут' } }
+  ];
+  await landingService.savePage(landSeller.id, { status: 'published', blocks: LAND_BLOCKS });
+  const newGuest = async () => (await api('POST', '/api/landing/guest', null, {})).body;
+
+  await test('113. Лендинг: страница открывается без входа; черновик и скрытый продавец — 404; старый адрес работает', async () => {
+    const page = await api('GET', `/api/landing/${landSeller.slug}`);
+    assert.strictEqual(page.status, 200);
+    assert.strictEqual(page.body.me, null);
+    assert.deepStrictEqual(page.body.page.blocks.map(b => b.id), ['hero', 'why', 'program', 'pricing', 'faq', 'book']);
+    assert.strictEqual(page.body.page.blocks[0].question.options[0].answer, 'Срывы — из-за голодного дня.', 'Answers come with the page');
+    assert.strictEqual(page.body.page.blocks[0].question.options[0].remember, undefined, 'What is remembered is not shown');
+    assert.strictEqual(page.body.page.blocks[0].question.options[0].goLabel, 'Смотреть: почему так ↓');
+    assert.strictEqual(page.body.page.blocks.find(b => b.id === 'faq').faq[0].q, 'Можно ли вернуть деньги?');
+    assert(page.body.page.chips.includes('Подобрать под меня'));
+    const draft = await makeSeller('Черновик');
+    await landingService.savePage(draft.id, { status: 'draft', blocks: LAND_BLOCKS });
+    const d = await api('GET', `/api/landing/${draft.slug}`);
+    assert.strictEqual(d.status, 404);
+    assert.strictEqual(d.body.code, 'LANDING_NOT_PUBLISHED');
+    await db.run('INSERT INTO project_slug_aliases (slug, project_id) VALUES (?, ?)', ['anna-old-landing', landSeller.id]);
+    assert.strictEqual((await api('GET', '/api/landing/anna-old-landing')).status, 200, 'An old address still opens the page');
+    await db.run('UPDATE projects SET hidden_by_staff = 1 WHERE id = ?', [landSeller.id]);
+    const hidden = await api('GET', `/api/landing/${landSeller.slug}`);
+    await db.run('UPDATE projects SET hidden_by_staff = 0 WHERE id = ?', [landSeller.id]);
+    assert.strictEqual(hidden.status, 404);
+    assert.strictEqual(hidden.body.code, 'NOT_FOUND');
+    assert.strictEqual((await api('GET', '/api/landing/no-such-seller')).status, 404);
+  });
+
+  await test('114. Лендинг: блок «Отзывы» — только с настоящими отзывами; пустые блоки не приходят; блоки 3–12, hero и book всегда', async () => {
+    const normal = landingService.normalizeBlocks([{ type: 'why' }, { type: 'why' }, { type: 'bogus' }]);
+    assert.deepStrictEqual(normal.map(b => b.id), ['hero', 'why', 'why-2', 'book'], 'hero first, book last, repeated type gets its own id');
+    assert.strictEqual(landingService.normalizeBlocks(Array.from({ length: 20 }, () => ({ type: 'program' }))).length, landingService.MAX_BLOCKS);
+    const g = await newGuest();
+    const reviewer = await landingLogin('landing.reviewer@example.com');
+    const lead = await chatService.leadForUser(landSeller, reviewer.user.id);
+    await db.run(`INSERT INTO reviews (id, project_id, client_id, author_user_id, rating, text, hidden_at) VALUES ('rv_land_h', ?, ?, ?, 5, 'Скрытый', CURRENT_TIMESTAMP)`, [landSeller.id, lead.id, reviewer.user.id]);
+    let page = (await api('GET', `/api/landing/${landSeller.slug}`, g.token)).body.page;
+    assert(!page.blocks.some(b => b.type === 'reviews'), 'A hidden review does not count');
+    await db.run(`UPDATE reviews SET hidden_at = NULL, text = 'Помогло!' WHERE id = 'rv_land_h'`);
+    page = (await api('GET', `/api/landing/${landSeller.slug}`, g.token)).body.page;
+    const reviews = page.blocks.find(b => b.type === 'reviews');
+    assert(reviews, 'With a real review the block shows');
+    assert.strictEqual(reviews.reviews[0].text, 'Помогло!');
+    await db.run(`DELETE FROM reviews WHERE id = 'rv_land_h'`);
+  });
+
+  await test('115. Лендинг: ответ на вопрос после блока — 3 сообщения в переписку, вход «landing», запомнено, видно после перезагрузки', async () => {
+    const g = await newGuest();
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/answer`, null, { blockId: 'hero', option: 0 })).status, 401, 'Needs a pass');
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/answer`, g.token, { blockId: 'hero', option: 7 })).body.code, 'NO_OPTION');
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/answer`, g.token, { blockId: 'faq', option: 0 })).body.code, 'NO_QUESTION');
+    const r = await api('POST', `/api/landing/${landSeller.slug}/answer`, g.token, { blockId: 'hero', option: 1 });
+    assert.strictEqual(r.status, 201);
+    assert.deepStrictEqual(r.body, { answer: 'Через привычки, без запретов.', go: 'why', goLabel: 'Смотреть: почему так ↓' });
+    const lead = await db.get('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [landSeller.id, g.guest.id]);
+    assert.strictEqual(lead.entry, 'landing');
+    assert.strictEqual(JSON.parse(lead.qualification_answers).goal, 'nodiet');
+    const msgs = await db.all('SELECT sender, text, landing_kind, landing_block FROM conversations WHERE client_id = ? ORDER BY created_at, id', [lead.id]);
+    assert.deepStrictEqual(msgs.map(m => [m.sender, m.text, m.landing_kind, m.landing_block]), [
+      ['ai', 'Что для вас сейчас главное?', 'question', 'hero'],
+      ['client', 'Похудеть без диет', 'question', 'hero'],
+      ['ai', 'Через привычки, без запретов.', 'question', 'hero']
+    ]);
+    const again = await api('GET', `/api/landing/${landSeller.slug}`, g.token);
+    assert.deepStrictEqual(again.body.me.answers, { hero: 1 });
+    // Answers spend no AI limit
+    assert.strictEqual(await (async () => Number((await db.get(`SELECT COUNT(*) AS n FROM conversations WHERE client_id = ? AND landing_kind = 'window'`, [lead.id])).n))(), 0);
+  });
+
+  await test('116. Лендинг: окошко «Под вас» — без ключа ответ из FAQ или передача эксперту; с ИИ — блок только из страницы', async () => {
+    const g = await newGuest();
+    const faqAsk = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'А можно вернуть деньги?', currentBlockId: 'program' });
+    assert.strictEqual(faqAsk.status, 201);
+    assert.strictEqual(faqAsk.body.window.blockId, 'faq', 'The window stands before the FAQ block');
+    assert.strictEqual(faqAsk.body.window.answer, 'Да, в течение 7 дней после оплаты.');
+    assert.strictEqual(faqAsk.body.window.handoff, false);
+    const unknown = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Вы работаете с вегетарианцами?', currentBlockId: 'program' });
+    assert.strictEqual(unknown.body.window.blockId, 'program', 'Unknown — before the block being read');
+    assert.strictEqual(unknown.body.window.handoff, true);
+    assert.strictEqual(unknown.body.window.answer, landingService.NO_ANSWER_TEXT);
+    const lead = await db.get('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [landSeller.id, g.guest.id]);
+    assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM direct_inquiries WHERE client_id = ? AND status = 'waiting'`, [lead.id])).n), 1, 'The expert gets the question in «Мне написали»');
+    assert(Number((await db.get(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND text LIKE '%вегетарианцами%'`, [landExpert.user.id])).n) >= 1, 'The expert is told (at Buddy; no Telegram for this expert)');
+    // With AI: a block that is not on the page becomes the current one; a product only from the page
+    const realFetch = global.fetch;
+    const originalKey = config.openaiApiKey;
+    let sentPage = null;
+    config.openaiApiKey = 'sk-test-not-real';
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith('https://api.openai.com/')) {
+        const body = JSON.parse(options.body);
+        const system = body.messages[0].content;
+        if (system.includes('Блоки страницы')) {
+          sentPage = system;
+          return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Под ваше время — «Сама».', blockId: 'secret-block', options: ['Да', 'Нет', 'Очень длинный вариант ответа, который не помещается в кнопку'], recommendProduct: 'pricing:0', handoff: false }) } }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }), { status: 200 });
+      }
+      return realFetch(url, options);
+    };
+    try {
+      const ai = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Что мне подойдёт?', currentBlockId: 'why' });
+      assert.strictEqual(ai.status, 201);
+      assert.strictEqual(ai.body.window.blockId, 'why', 'Not on the page → the current block');
+      assert.deepStrictEqual(ai.body.window.recommend, { id: 'pricing:0', name: 'Сама', price: '24 900 ₸' });
+      assert.strictEqual(ai.body.window.options.length, 3);
+      assert(ai.body.window.options.every(o => o.length <= 40));
+      assert(sentPage.includes('[pricing] Цены') && sentPage.includes('24 900 ₸'), 'The AI gets the page blocks');
+      assert(sentPage.includes('handoff'), 'The AI gets the landing rules');
+      // A tap on an option goes into the same window
+      const more = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Да', windowId: ai.body.window.id });
+      assert.strictEqual(more.body.window.id, ai.body.window.id);
+      const win = (await api('GET', `/api/landing/${landSeller.slug}`, g.token)).body.me.windows.find(w => w.id === ai.body.window.id);
+      assert.deepStrictEqual(win.messages.map(m => m.from), ['client', 'ai', 'client', 'ai']);
+    } finally {
+      global.fetch = realFetch;
+      config.openaiApiKey = originalKey;
+    }
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: '   ' })).body.code, 'EMPTY');
+  });
+
+  await test('117. Лендинг: лимит ответов ИИ гостю; ответы на вопросы лимит не тратят; после входа вопрос получает ответ', async () => {
+    const saved = { day: config.landingGuestAiPerDay, ip: config.landingGuestAiPerIp };
+    try {
+      config.landingGuestAiPerDay = 2;
+      config.landingGuestAiPerIp = 1000;
+      const g = await newGuest();
+      for (let i = 0; i < 2; i++) assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Вопрос номер ' + i })).status, 201);
+      const third = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Третий вопрос про вегетарианцев' });
+      assert.strictEqual(third.status, 429);
+      assert.strictEqual(third.body.code, 'GUEST_LIMIT');
+      assert(third.body.window.pending, 'The question is kept');
+      assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/answer`, g.token, { blockId: 'program', option: 0 })).status, 201, 'Answers do not spend the limit');
+      // Signed in: the kept question gets its answer
+      const acc = await landingLogin('landing.limit@example.com', g.token);
+      assert.strictEqual(acc.claimed.clients, 1);
+      const retry = await api('POST', `/api/landing/${landSeller.slug}/ask`, acc.token, { windowId: third.body.window.id, retry: true });
+      assert.strictEqual(retry.status, 201);
+      assert.strictEqual(retry.body.window.question, 'Третий вопрос про вегетарианцев');
+      const lead = await db.get('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [landSeller.id, acc.user.id]);
+      assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM conversations WHERE client_id = ? AND landing_window = ? AND sender = 'client'`, [lead.id, third.body.window.id])).n), 1, 'The question is not saved twice');
+      // The limit by address
+      config.landingGuestAiPerDay = 100;
+      config.landingGuestAiPerIp = 0;
+      const g2 = await newGuest();
+      assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/ask`, g2.token, { text: 'Вопрос' })).body.code, 'GUEST_LIMIT');
+    } finally {
+      config.landingGuestAiPerDay = saved.day;
+      config.landingGuestAiPerIp = saved.ip;
+    }
+  });
+
+  await test('118. Лендинг: «Подобрать под меня» по вопросам эксперта; докуда дошёл — без самого эксперта', async () => {
+    const g = await newGuest();
+    const p1 = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Подобрать под меня', pick: true, currentBlockId: 'hero' });
+    assert.strictEqual(p1.status, 201);
+    assert(p1.body.window.id.startsWith('wp_'));
+    assert.strictEqual(p1.body.window.blockId, 'why', 'Before the block after the start');
+    assert.strictEqual(p1.body.window.answer, 'Что для вас сейчас главное?');
+    assert.deepStrictEqual(p1.body.window.options, ['Перестать срываться', 'Похудеть без диет']);
+    const p2 = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Перестать срываться', windowId: p1.body.window.id });
+    assert.strictEqual(p2.body.window.answer, 'Срывы — из-за голодного дня. Сколько времени в день у вас есть?');
+    assert.deepStrictEqual(p2.body.window.options, ['10–15 минут', 'Около получаса']);
+    const p3 = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: '10–15 минут', windowId: p1.body.window.id });
+    assert.strictEqual(p3.body.window.answer, 'Подойдёт «Сама».');
+    assert.strictEqual(p3.body.window.jumpBlockId, 'pricing');
+    // Progress: the furthest block; the expert's own visits are not counted
+    await api('POST', `/api/landing/${landSeller.slug}/view`, g.token, {});
+    await api('POST', `/api/landing/${landSeller.slug}/view`, g.token, { blockIndex: 3 });
+    await api('POST', `/api/landing/${landSeller.slug}/view`, g.token, { blockIndex: 1 });
+    const prog = await db.get('SELECT * FROM landing_progress WHERE project_id = ? AND user_id = ?', [landSeller.id, g.guest.id]);
+    assert.strictEqual(prog.max_block, 'pricing');
+    assert.strictEqual(Number(prog.max_index), 3);
+    await api('POST', `/api/landing/${landSeller.slug}/view`, landExpert.token, { blockIndex: 2 });
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM landing_progress WHERE project_id = ? AND user_id = ?', [landSeller.id, landExpert.user.id])).n), 0);
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/view`, null, {})).status, 200, 'Without a pass: nothing to count');
+  });
+
+  await test('119. Лендинг: эксперт ответил сам — ИИ на странице молчит; сообщения со страницы видны в переписке с пометкой блока', async () => {
+    const acc = await landingLogin('landing.paused@example.com');
+    await api('POST', `/api/landing/${landSeller.slug}/answer`, acc.token, { blockId: 'hero', option: 0 });
+    const lead = await db.get('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [landSeller.id, acc.user.id]);
+    await chatService.setResponsible(lead, { type: 'human', userId: landExpert.user.id });
+    const r = await api('POST', `/api/landing/${landSeller.slug}/ask`, acc.token, { text: 'Когда старт?' });
+    assert.strictEqual(r.status, 201);
+    assert.strictEqual(r.body.window.paused, true);
+    assert.strictEqual(r.body.window.answer, null);
+    const chat = await api('GET', `/api/chat/${landSeller.slug}/messages`, acc.token);
+    const fromPage = chat.body.messages.filter(m => m.landingKind);
+    assert.strictEqual(fromPage[0].landingBlock, 'hero');
+    assert.strictEqual(fromPage.at(-1).text, 'Когда старт?');
+    assert.strictEqual(fromPage.at(-1).landingKind, 'window');
+  });
+
   await new Promise(resolve => httpServer.close(resolve));
 
   console.log('\n------------------------------------------------------');

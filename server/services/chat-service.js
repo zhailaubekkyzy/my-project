@@ -72,7 +72,7 @@ async function findOrCreateLead(project, { clientId, name, username, avatarUrl, 
 // The signed-in person as a client of this consultant (external id = their SmartFlow user id)
 // How the client came: 'card' (the Marketplace card or its link), 'link' (the chat link), 'source'
 // (a link with a source label — set by partner-service). Kept on the client from the first visit.
-const ENTRIES = ['card', 'link'];
+const ENTRIES = ['card', 'link', 'landing'];
 
 async function leadForUser(project, userId, { create = true, entry = null } = {}) {
   const existing = await db.get(
@@ -129,6 +129,10 @@ function toMessage(row) {
     voiceId: row.voice_id || null,
     voiceSeconds: row.voice_seconds ? Number(row.voice_seconds) : null,
     isBroadcast: Boolean(row.is_broadcast),
+    // Сообщение со страницы живого лендинга: к какому блоку и что это было (question | window)
+    landingBlock: row.landing_block || null,
+    landingKind: row.landing_kind || null,
+    landingWindow: row.landing_window || null,
     createdAt: row.created_at
   };
 }
@@ -174,13 +178,16 @@ async function history(projectId, clientId) {
 /**
  * author: { type: 'si' | 'client' | 'owner' | 'assistant', userId? } (userId for owner / assistant)
  */
-async function saveMessage(client, author, text, voice = null, { broadcast = false } = {}) {
+// landing: { block, kind: 'question' | 'window', window } — сообщение со страницы живого лендинга
+async function saveMessage(client, author, text, voice = null, { broadcast = false, landing = null } = {}) {
   const id = newMessageId();
   await db.run(
-    `INSERT INTO conversations (id, project_id, client_id, business_id, sender, author_type, author_user_id, text, is_voice, voice_id, voice_seconds, is_broadcast)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO conversations (id, project_id, client_id, business_id, sender, author_type, author_user_id, text, is_voice, voice_id, voice_seconds, is_broadcast,
+       landing_block, landing_kind, landing_window)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [id, client.project_id, client.id, client.business_id || null, SENDER_OF[author.type], author.type, author.userId || null, text,
-      voice ? 1 : 0, voice ? voice.id : null, voice ? voice.seconds : null, broadcast ? 1 : 0]
+      voice ? 1 : 0, voice ? voice.id : null, voice ? voice.seconds : null, broadcast ? 1 : 0,
+      landing ? landing.block || null : null, landing ? landing.kind || null : null, landing ? landing.window || null : null]
   );
   await db.run(
     'UPDATE clients SET last_message = ?, last_activity = CURRENT_TIMESTAMP WHERE id = ?',
@@ -596,6 +603,12 @@ module.exports = {
   LIMIT_TEXT,
   DAILY_LIMIT_TEXT,
   DAILY_SI_REPLIES_PER_PERSON,
+  DEFAULT_CLIENT_LIMIT,
+  MAX_CLIENT_LIMIT,
+  siRepliesToday,
+  askExpert,
+  // Журнал воронки по сообщению клиента (оффер, возражение, шаг) — как в чате; для живого лендинга
+  analyzeAndApply: async (project, lead, past, text) => applyAnalysis(project, lead, await analyze(project, lead, past, text), text),
   findOrCreateLead,
   leadForUser,
   activeProjectBySlug,

@@ -61,6 +61,8 @@ const config = {
   landingGuestsPerIpHour: 20,
   // Cloudflare Turnstile («я не робот») при выдаче гостя: проверяется, только если ключ есть в Railway
   turnstileSecretKey: (process.env.TURNSTILE_SECRET_KEY || '').trim(),
+  // Модель ИИ для окошек «Под вас» на лендинге; по умолчанию как у SI
+  landingModel: (process.env.LANDING_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim(),
 
   // Letters (the sign-in code; later — important notifications): Resend (resend.com). RESEND_API_KEY in Railway;
   // MAIL_FROM — the sender on the domain confirmed in Resend
