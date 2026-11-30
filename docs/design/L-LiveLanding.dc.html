@@ -1,0 +1,630 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Лендинг с окошками «Под вас»</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700;800&amp;display=swap">
+<style>
+body{margin:0}
+a{color:#0B5A52}a:hover{color:#161213}
+button{font-family:inherit;cursor:pointer}
+input{font-family:inherit}
+.sf-dot{width:7px;height:7px;border-radius:4px;background:#0B5A52;display:inline-block;animation:sfb 1s infinite ease-in-out}
+.sf-d2{animation-delay:.15s}.sf-d3{animation-delay:.3s}
+@keyframes sfb{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-3px)}}
+.sf-in{animation:sfin .5s cubic-bezier(.2,.7,.2,1)}
+@keyframes sfin{from{opacity:0;transform:translateY(12px) scale(.98)}to{opacity:1;transform:none}}
+.sf-up{animation:sfup .35s cubic-bezier(.2,.7,.2,1)}
+@keyframes sfup{from{transform:translateY(100%)}to{transform:none}}
+.sf-live{animation:sfp 2s infinite}
+@keyframes sfp{0%,100%{box-shadow:0 0 0 0 rgba(27,198,180,.55)}50%{box-shadow:0 0 0 5px rgba(27,198,180,0)}}
+.sf-hs{scrollbar-width:none}.sf-hs::-webkit-scrollbar{display:none}
+</style>
+</helmet>
+<div style="width: 390px; height: 844px; box-sizing: border-box; background: #FFFFFF; font-family: 'Golos Text', sans-serif; color: #161213; position: relative; overflow: hidden; font-variant-numeric: tabular-nums">
+
+<div style="position: absolute; top: 0; left: 0; right: 0; z-index: 3; background: #FFFFFF; border-bottom: 1px solid #E6E1DF">
+<div style="height: 52px; box-sizing: border-box; padding: 0 10px 0 14px; display: flex; align-items: center; gap: 10px">
+<span style="width: 34px; height: 34px; border-radius: 17px; background: #161213; color: #FFFFFF; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0">АН</span>
+<span style="flex: 1; min-width: 0; font-size: 15px; font-weight: 700">Анна Н. · нутрициолог</span>
+<button onClick="{{ openAuth }}" style="height: 36px; padding: 0 12px; border-radius: 18px; border: 1px solid #E6E1DF; background: #FFFFFF; color: #161213; font-size: 13px; font-weight: 600; display: flex; align-items: center; gap: 6px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>Чат</button>
+<button onClick="{{ restart }}" aria-label="Начать макет сначала" style="width: 36px; height: 36px; border-radius: 18px; border: 1px solid #E6E1DF; background: #FFFFFF; color: #6A6262; display: flex; align-items: center; justify-content: center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/></svg></button>
+</div>
+<div style="padding: 2px 14px 10px; display: flex; flex-direction: column; gap: 7px">
+<div style="display: flex; align-items: center; gap: 8px; height: 22px">
+<span style="font-size: 12px; color: #6A6262; font-weight: 600">{{ trackNum }}</span>
+<span style="flex: 1; font-size: 13px; font-weight: 700">{{ trackName }}</span>
+<sc-if value="{{ hasWins }}" hint-placeholder-val="{{ false }}">
+<button onClick="{{ nextWin }}" style="height: 24px; padding: 0 10px; border-radius: 12px; border: none; background: #DDF6F3; color: #0B2E2A; font-size: 12px; font-weight: 700; display: flex; align-items: center; gap: 5px"><svg width="11" height="11" viewBox="0 0 24 24" fill="#0B5A52" aria-hidden="true"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"/></svg>Под вас · {{ winCount }}</button>
+</sc-if>
+</div>
+<div style="display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 3px">
+<sc-for list="{{ track }}" as="tr" hint-placeholder-count="9">
+<button onClick="{{ tr.go }}" aria-label="{{ tr.name }}" style="position: relative; height: 14px; padding: 0; border: none; background: none; display: flex; align-items: center">
+<span style="width: 100%; height: 5px; border-radius: 3px; background: {{ tr.bar }}"></span>
+<sc-if value="{{ tr.mark }}" hint-placeholder-val="{{ false }}"><span style="position: absolute; left: 50%; top: -1px; margin-left: -4px; width: 8px; height: 8px; border-radius: 4px; background: #1BC6B4; border: 2px solid #FFFFFF; box-sizing: border-box"></span></sc-if>
+</button>
+</sc-for>
+</div>
+</div>
+</div>
+
+<div ref="{{ setScroller }}" onScroll="{{ onScroll }}" style="position: absolute; top: 105px; left: 0; right: 0; bottom: 120px; overflow-y: auto">
+<div style="position: relative; display: flex; flex-direction: column">
+<sc-for list="{{ items }}" as="it" hint-placeholder-count="3">
+<div ref="{{ it.ref }}" style="display: flex; flex-direction: column">
+
+<sc-if value="{{ it.isHero }}" hint-placeholder-val="{{ true }}">
+<section style="padding: 22px 16px 26px; display: flex; flex-direction: column; gap: 14px">
+<span style="align-self: flex-start; height: 26px; padding: 0 10px; border-radius: 13px; border: 1px solid #E6E1DF; font-size: 12px; font-weight: 600; color: #4A4343; display: flex; align-items: center">Онлайн-программа · 4 недели</span>
+<h1 style="margin: 0; font-size: 31px; line-height: 1.13; font-weight: 800; letter-spacing: -0.01em">Есть спокойно — без срывов и жёстких диет</h1>
+<p style="margin: 0; font-size: 16px; line-height: 1.45; color: #4A4343">Программа питания с нутрициологом Анной: без запретов, подсчёта калорий и чувства вины.</p>
+<div style="position: relative; height: 230px; border-radius: 24px; background: #DDF6F3">
+<span style="position: absolute; top: 14px; right: 16px; font-size: 12px; color: #0B5A52">[Фото Анны]</span>
+<div style="position: absolute; left: 12px; right: 12px; bottom: 12px; background: #FFFFFF; border-radius: 16px; padding: 10px 12px; display: flex; gap: 10px; align-items: center">
+<span style="width: 36px; height: 36px; border-radius: 18px; background: #161213; color: #FFFFFF; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0">АН</span>
+<span style="display: flex; flex-direction: column"><span style="font-size: 14px; font-weight: 700">Анна Н.</span><span style="font-size: 12px; color: #6A6262">нутрициолог · 8 лет практики</span></span>
+</div>
+</div>
+<div style="display: flex; gap: 8px">
+<button onClick="{{ toBook }}" style="flex: 1; height: 50px; border-radius: 14px; border: none; background: #E3121F; color: #FFFFFF; font-size: 15px; font-weight: 700">Записаться на разбор</button>
+<button onClick="{{ startPick }}" style="flex: 1; height: 50px; border-radius: 14px; border: 2px solid #1BC6B4; background: #FFFFFF; color: #0B5A52; font-size: 15px; font-weight: 700; display: flex; align-items: center; justify-content: center; gap: 6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="#1BC6B4" aria-hidden="true"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"/></svg>Подобрать под меня</button>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ it.isWhy }}" hint-placeholder-val="{{ false }}">
+<section style="padding: 28px 16px; background: #F2F0EF; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font-size: 25px; line-height: 1.2; font-weight: 800">Почему «просто взять себя в руки» не работает</h2>
+<p style="margin: 0; font-size: 16px; line-height: 1.55; color: #4A4343">Питание держится не на силе воли, а на привычках и на том, как устроен ваш день. Три частые причины:</p>
+<div style="display: flex; flex-direction: column; gap: 8px">
+<div style="background: #FFFFFF; border-radius: 16px; padding: 14px; display: flex; gap: 12px"><span style="font-size: 20px; font-weight: 800; color: #0B5A52">1</span><span style="font-size: 15px; line-height: 1.45"><b>Голодный день.</b> Пропущенный обед вечером превращается в срыв.</span></div>
+<div style="background: #FFFFFF; border-radius: 16px; padding: 14px; display: flex; gap: 12px"><span style="font-size: 20px; font-weight: 800; color: #0B5A52">2</span><span style="font-size: 15px; line-height: 1.45"><b>Жёсткие запреты.</b> Держатся, пока есть силы, потом откат.</span></div>
+<div style="background: #FFFFFF; border-radius: 16px; padding: 14px; display: flex; gap: 12px"><span style="font-size: 20px; font-weight: 800; color: #0B5A52">3</span><span style="font-size: 15px; line-height: 1.45"><b>Еда от усталости.</b> Не голод, а способ отдохнуть.</span></div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ it.isProgram }}" hint-placeholder-val="{{ false }}">
+<section style="padding: 28px 16px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font-size: 25px; line-height: 1.2; font-weight: 800">Программа: 4 недели, по одному шагу</h2>
+<div style="display: flex; flex-direction: column">
+<sc-for list="{{ weeks }}" as="w" hint-placeholder-count="4">
+<div style="display: flex; gap: 14px">
+<div style="display: flex; flex-direction: column; align-items: center"><span style="width: 34px; height: 34px; border-radius: 17px; background: #F2F0EF; font-size: 14px; font-weight: 800; display: flex; align-items: center; justify-content: center; flex-shrink: 0">{{ w.n }}</span><span style="width: 2px; flex: 1; background: #E6E1DF; min-height: 14px"></span></div>
+<div style="flex: 1; padding: 6px 0 16px; display: flex; flex-direction: column; gap: 4px"><span style="font-size: 16px; font-weight: 700">{{ w.t }}</span><span style="font-size: 14px; line-height: 1.45; color: #4A4343">{{ w.d }}</span></div>
+</div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ it.isInside }}" hint-placeholder-val="{{ false }}">
+<section style="padding: 8px 16px 28px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font-size: 25px; font-weight: 800">Что внутри</h2>
+<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+<div style="border: 1px solid #E6E1DF; border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 15px; font-weight: 700">Разбор меню</span><span style="font-size: 13px; line-height: 1.4; color: #6A6262">Анна смотрит ваше обычное питание</span></div>
+<div style="border: 1px solid #E6E1DF; border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 15px; font-weight: 700">Рецепты</span><span style="font-size: 13px; line-height: 1.4; color: #6A6262">Из обычных продуктов</span></div>
+<div style="border: 1px solid #E6E1DF; border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 15px; font-weight: 700">Чат с Анной</span><span style="font-size: 13px; line-height: 1.4; color: #6A6262">Вопросы лично эксперту</span></div>
+<div style="border: 1px solid #E6E1DF; border-radius: 18px; padding: 14px; display: flex; flex-direction: column; gap: 6px"><span style="font-size: 15px; font-weight: 700">Помощница 24/7</span><span style="font-size: 13px; line-height: 1.4; color: #6A6262">ИИ отвечает сразу</span></div>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ it.isAbout }}" hint-placeholder-val="{{ false }}">
+<section style="padding: 28px 16px; background: #DDF6F3; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; gap: 14px; align-items: center">
+<span style="width: 76px; height: 76px; border-radius: 38px; background: #FFFFFF; color: #0B5A52; font-size: 11px; display: flex; align-items: center; justify-content: center; flex-shrink: 0">[фото]</span>
+<span style="display: flex; flex-direction: column; gap: 3px"><span style="font-size: 21px; font-weight: 800">Анна Н.</span><span style="font-size: 14px; color: #0B2E2A">нутрициолог, 8 лет практики</span></span>
+</div>
+<p style="margin: 0; font-size: 15px; line-height: 1.55; color: #0B2E2A">Помогаю наладить питание без диет и чувства вины. Работаю с тем, как вы живёте на самом деле: работа, дети, усталость.</p>
+<div style="display: flex; flex-wrap: wrap; gap: 6px"><span style="height: 28px; padding: 0 10px; border-radius: 14px; background: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center">[Образование]</span><span style="height: 28px; padding: 0 10px; border-radius: 14px; background: #FFFFFF; font-size: 12px; font-weight: 600; display: flex; align-items: center">[Сертификат]</span></div>
+</section>
+</sc-if>
+
+<sc-if value="{{ it.isReviews }}" hint-placeholder-val="{{ false }}">
+<section style="padding: 28px 0; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; padding: 0 16px; font-size: 25px; font-weight: 800">Отзывы</h2>
+<div class="sf-hs" style="display: flex; gap: 10px; overflow-x: auto; padding: 0 16px 4px">
+<sc-for list="{{ reviews }}" as="rv" hint-placeholder-count="3">
+<div style="flex: 0 0 270px; box-sizing: border-box; border: 1px solid #E6E1DF; border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 10px"><span style="font-size: 15px; line-height: 1.5">«{{ rv.text }}»</span><span style="font-size: 12px; color: #6A6262">{{ rv.name }} · пример отзыва</span></div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{ it.isTariffs }}" hint-placeholder-val="{{ false }}">
+<section style="padding: 28px 16px; background: #F2F0EF; display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 25px; font-weight: 800">Выберите формат</h2>
+<sc-for list="{{ tariffs }}" as="tf" hint-placeholder-count="2">
+<div style="background: #FFFFFF; border: 1px solid #E6E1DF; border-radius: 20px; padding: 16px; display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 18px; font-weight: 800">{{ tf.name }}</span>
+<span style="font-size: 28px; font-weight: 800">{{ tf.price }}</span>
+<sc-for list="{{ tf.items }}" as="li" hint-placeholder-count="3"><span style="font-size: 14px; line-height: 1.4; color: #4A4343; display: flex; gap: 8px"><span style="color: #0B5A52; font-weight: 700">✓</span>{{ li }}</span></sc-for>
+<button onClick="{{ toBook }}" style="height: 48px; margin-top: 4px; border-radius: 14px; border: 1px solid #161213; background: #FFFFFF; color: #161213; font-size: 15px; font-weight: 700">Выбрать «{{ tf.name }}»</button>
+</div>
+</sc-for>
+</section>
+</sc-if>
+
+<sc-if value="{{ it.isFaq }}" hint-placeholder-val="{{ false }}">
+<section style="padding: 28px 16px; display: flex; flex-direction: column; gap: 4px">
+<h2 style="margin: 0 0 6px; font-size: 25px; font-weight: 800">Частые вопросы</h2>
+<sc-for list="{{ faq }}" as="f" hint-placeholder-count="4">
+<div style="border-bottom: 1px solid #E6E1DF">
+<button onClick="{{ f.toggle }}" style="width: 100%; min-height: 52px; padding: 12px 0; border: none; background: none; display: flex; align-items: center; gap: 10px; text-align: left; font-size: 15px; font-weight: 600; color: #161213"><span style="flex: 1">{{ f.q }}</span><span style="font-size: 20px; color: #6A6262">{{ f.sign }}</span></button>
+<sc-if value="{{ f.open }}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 0 0 14px; font-size: 14px; line-height: 1.5; color: #4A4343">{{ f.a }}</p></sc-if>
+</div>
+</sc-for>
+</section>
+</sc-if>
+
+<sc-if value="{{ it.isBook }}" hint-placeholder-val="{{ false }}">
+<section style="margin: 8px 16px 28px; padding: 22px 18px; border-radius: 24px; background: #161213; color: #FFFFFF; display: flex; flex-direction: column; gap: 12px; box-shadow: {{ bookHl }}; transition: box-shadow .4s">
+<span style="font-size: 23px; line-height: 1.2; font-weight: 800">Бесплатный разбор с Анной</span>
+<span style="font-size: 14px; line-height: 1.5; color: #BDB5B3">15 минут: Анна посмотрит ваш обычный день и скажет, с чего начать.</span>
+<sc-if value="{{ notBooked }}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-wrap: wrap; gap: 8px"><sc-for list="{{ slots }}" as="sl" hint-placeholder-count="3"><button onClick="{{ sl.pick }}" style="height: 44px; padding: 0 14px; border-radius: 14px; border: {{ sl.border }}; background: {{ sl.bg }}; color: {{ sl.color }}; font-size: 15px; font-weight: 600">{{ sl.label }}</button></sc-for></div>
+<button onClick="{{ confirmBook }}" style="height: 52px; border-radius: 16px; border: none; background: {{ bookBtnBg }}; color: #FFFFFF; font-size: 16px; font-weight: 700">{{ bookBtnLabel }}</button>
+</sc-if>
+<sc-if value="{{ booked }}" hint-placeholder-val="{{ false }}"><span class="sf-in" style="font-size: 17px; font-weight: 700; color: #1BC6B4">Вы записаны: {{ slotLabel }}. Анна напишет накануне.</span></sc-if>
+</section>
+</sc-if>
+
+<sc-if value="{{ it.hasQ }}" hint-placeholder-val="{{ false }}">
+<div style="margin: 0 12px 24px; padding: 16px; border-radius: 22px; background: #FFFFFF; border: 1px solid #E6E1DF; display: flex; flex-direction: column; gap: 10px">
+<span style="display: flex; align-items: center; gap: 6px; font-size: 12px; color: #6A6262"><span class="sf-live" style="width: 8px; height: 8px; border-radius: 4px; background: #1BC6B4"></span>ИИ-помощница Анны · вопрос вам</span>
+<span style="font-size: 18px; line-height: 1.35; font-weight: 700">{{ it.qText }}</span>
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<sc-for list="{{ it.qOpts }}" as="o" hint-placeholder-count="3">
+<button onClick="{{ o.pick }}" style="min-height: 42px; padding: 8px 14px; border-radius: 21px; border: {{ o.border }}; background: {{ o.bg }}; color: {{ o.color }}; font-size: 14px; font-weight: 600; text-align: left">{{ o.label }}</button>
+</sc-for>
+</div>
+<sc-if value="{{ it.qTyping }}" hint-placeholder-val="{{ false }}"><span style="display: flex; gap: 5px; padding: 8px 0"><span class="sf-dot"></span><span class="sf-dot sf-d2"></span><span class="sf-dot sf-d3"></span></span></sc-if>
+<sc-if value="{{ it.qHas }}" hint-placeholder-val="{{ false }}">
+<div class="sf-in" style="background: #DDF6F3; border-radius: 16px 16px 16px 4px; padding: 12px 14px; display: flex; flex-direction: column; gap: 10px">
+<span style="font-size: 15px; line-height: 1.5; color: #0B2E2A">{{ it.qAnswer }}</span>
+<sc-if value="{{ it.qHasAction }}" hint-placeholder-val="{{ false }}"><button onClick="{{ it.qAction }}" style="align-self: flex-start; height: 38px; padding: 0 14px; border-radius: 19px; border: none; background: {{ it.qActionBg }}; color: {{ it.qActionColor }}; font-size: 14px; font-weight: 700">{{ it.qActionLabel }}</button></sc-if>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ it.isWin }}" hint-placeholder-val="{{ false }}">
+<div class="{{ it.anim }}" style="margin: 4px 12px 20px; border: 2px solid #1BC6B4; border-radius: 22px; background: #FFFFFF; overflow: hidden; box-shadow: 0 8px 24px rgba(11,90,82,0.12)">
+<button onClick="{{ it.toggle }}" style="width: 100%; height: 44px; padding: 0 12px 0 14px; border: none; background: #DDF6F3; display: flex; align-items: center; gap: 8px; text-align: left">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="#0B5A52" aria-hidden="true"><path d="M12 2l2.4 7.6L22 12l-7.6 2.4L12 22l-2.4-7.6L2 12l7.6-2.4z"/></svg>
+<span style="font-size: 13px; font-weight: 800; color: #0B2E2A">Под вас</span>
+<span style="flex: 1; min-width: 0; font-size: 12px; color: #0B5A52; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{ it.headTail }}</span>
+<span style="font-size: 12px; font-weight: 600; color: #0B5A52">{{ it.toggleLabel }}</span>
+</button>
+<sc-if value="{{ it.open }}" hint-placeholder-val="{{ true }}">
+<div style="padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<span style="font-size: 13px; color: #6A6262">Вы спросили: <b style="color: #161213; font-weight: 600">«{{ it.q }}»</b></span>
+<sc-if value="{{ it.typing }}" hint-placeholder-val="{{ false }}"><span style="display: flex; align-items: center; gap: 10px; font-size: 14px; color: #0B5A52; font-weight: 600; padding: 6px 0"><span style="display: flex; gap: 5px"><span class="sf-dot"></span><span class="sf-dot sf-d2"></span><span class="sf-dot sf-d3"></span></span>готовлю ответ под вас…</span></sc-if>
+<sc-if value="{{ it.ready }}" hint-placeholder-val="{{ true }}">
+<div class="sf-in" style="display: flex; flex-direction: column; gap: 10px">
+<sc-for list="{{ it.chosen }}" as="ch" hint-placeholder-count="0"><span style="align-self: flex-start; height: 30px; padding: 0 12px; border-radius: 15px; background: #0B5A52; color: #FFFFFF; font-size: 13px; font-weight: 600; display: flex; align-items: center">{{ ch }}</span></sc-for>
+<p style="margin: 0; font-size: 16px; line-height: 1.5">{{ it.a }}</p>
+<sc-if value="{{ it.hasOptions }}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 8px">
+<sc-for list="{{ it.options }}" as="op" hint-placeholder-count="3"><button onClick="{{ op.pick }}" style="min-height: 48px; padding: 10px 14px; border-radius: 14px; border: 1px solid #9FD9D1; background: #FFFFFF; color: #161213; font-size: 15px; font-weight: 600; text-align: left">{{ op.label }}</button></sc-for>
+</div>
+</sc-if>
+<sc-if value="{{ it.hasRec }}" hint-placeholder-val="{{ false }}">
+<div style="background: #F2F0EF; border-radius: 16px; padding: 14px; display: flex; align-items: center; gap: 10px">
+<span style="flex: 1; display: flex; flex-direction: column; gap: 2px"><span style="font-size: 12px; color: #6A6262">Подходит вам</span><span style="font-size: 17px; font-weight: 800">«{{ it.recName }}» · {{ it.recPrice }}</span></span>
+<button onClick="{{ toBook }}" style="height: 44px; padding: 0 14px; border-radius: 14px; border: none; background: #E3121F; color: #FFFFFF; font-size: 14px; font-weight: 700">Записаться</button>
+</div>
+</sc-if>
+<sc-if value="{{ it.handoff }}" hint-placeholder-val="{{ false }}"><span style="align-self: flex-start; height: 30px; padding: 0 12px; border-radius: 15px; background: #F2F0EF; color: #4A4343; font-size: 12px; font-weight: 600; display: flex; align-items: center">Передано Анне · ответ придёт в Чаты</span></sc-if>
+<div style="display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px">
+<sc-if value="{{ it.hasJump }}" hint-placeholder-val="{{ false }}"><button onClick="{{ it.jump }}" style="height: 40px; padding: 0 14px; border-radius: 20px; border: 1px solid #9FD9D1; background: #FFFFFF; color: #0B5A52; font-size: 14px; font-weight: 600">{{ it.jumpLabel }}</button></sc-if>
+<button onClick="{{ openAuth }}" style="height: 40px; padding: 0 14px; border-radius: 20px; border: none; background: #F2F0EF; color: #161213; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/></svg>Продолжить в чате</button>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+</div>
+</sc-for>
+<span style="text-align: center; font-size: 11px; color: #6A6262; padding: 0 0 20px">работает на SmartFlow</span>
+</div>
+</div>
+
+<sc-if value="{{ hasBack }}" hint-placeholder-val="{{ false }}">
+<div class="sf-in" style="position: absolute; right: 12px; bottom: 132px; z-index: 4; display: flex; align-items: center; gap: 6px">
+<button onClick="{{ goBack }}" style="position: relative; height: 46px; padding: 0 16px 0 8px; border-radius: 23px; border: none; background: #161213; color: #FFFFFF; font-size: 14px; font-weight: 600; display: flex; align-items: center; gap: 8px; box-shadow: 0 8px 22px rgba(22,18,19,0.28)">
+<span style="width: 32px; height: 32px; border-radius: 16px; background: #1BC6B4; color: #0B2E2A; display: flex; align-items: center; justify-content: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{ backArrow }}"/></svg></span>
+<span style="display: flex; flex-direction: column; align-items: flex-start; line-height: 1.15"><span style="font-size: 11px; color: #BDB5B3">Вы остановились</span><span>«{{ backLabel }}»</span></span>
+<sc-if value="{{ backMore }}" hint-placeholder-val="{{ false }}"><span style="position: absolute; top: -6px; left: -6px; min-width: 20px; height: 20px; padding: 0 5px; box-sizing: border-box; border-radius: 10px; background: #E3121F; color: #FFFFFF; font-size: 11px; font-weight: 700; display: flex; align-items: center; justify-content: center">{{ backCount }}</span></sc-if>
+</button>
+<button onClick="{{ dropBack }}" aria-label="Скрыть" style="width: 32px; height: 32px; border-radius: 16px; border: 1px solid #E6E1DF; background: #FFFFFF; color: #6A6262; font-size: 15px; box-shadow: 0 4px 12px rgba(22,18,19,0.12)">×</button>
+</div>
+</sc-if>
+
+<div style="position: absolute; left: 0; right: 0; bottom: 0; height: 120px; box-sizing: border-box; padding: 10px 0 16px; border-top: 1px solid #E6E1DF; background: #FFFFFF; display: flex; flex-direction: column; gap: 8px; z-index: 3">
+<div class="sf-hs" style="display: flex; gap: 8px; overflow-x: auto; padding: 0 12px">
+<sc-for list="{{ chips }}" as="c" hint-placeholder-count="3">
+<button onClick="{{ c.pick }}" style="flex-shrink: 0; height: 38px; padding: 0 14px; border-radius: 19px; border: 1px solid #9FD9D1; background: #FFFFFF; color: #0B5A52; font-size: 14px; font-weight: 600; white-space: nowrap">{{ c.label }}</button>
+</sc-for>
+</div>
+<form onSubmit="{{ submit }}" style="margin: 0 12px; height: 50px; border-radius: 25px; background: #F2F0EF; display: flex; align-items: center; padding: 0 5px 0 16px; gap: 6px">
+<label style="flex: 1; min-width: 0; display: flex"><input ref="{{ setInput }}" aria-label="Ваш вопрос" value="{{ draft }}" onChange="{{ onType }}" placeholder="Спросите — отвечу прямо на странице" style="flex: 1; min-width: 0; border: none; background: none; font-size: 15px; outline: none; color: #161213"></label>
+<button type="submit" aria-label="Отправить" style="width: 40px; height: 40px; border-radius: 20px; border: none; background: #1BC6B4; color: #0B2E2A; display: flex; align-items: center; justify-content: center; flex-shrink: 0"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+</form>
+</div>
+
+<sc-if value="{{ authOpen }}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; z-index: 6">
+<button onClick="{{ closeAuth }}" aria-label="Закрыть" style="position: absolute; inset: 0; border: none; background: rgba(22,18,19,0.45)"></button>
+<div class="sf-up" style="position: absolute; left: 0; right: 0; bottom: 0; background: #FFFFFF; border-radius: 24px 24px 0 0; padding: 10px 16px 28px; display: flex; flex-direction: column; gap: 12px">
+<span style="align-self: center; width: 40px; height: 4px; border-radius: 2px; background: #E6E1DF"></span>
+<span style="font-size: 22px; line-height: 1.2; font-weight: 800; padding-top: 6px">Сохраним разговор в Чатах</span>
+<span style="font-size: 15px; line-height: 1.45; color: #4A4343">{{ authText }}</span>
+<button onClick="{{ login }}" style="height: 52px; border-radius: 16px; border: none; background: #161213; color: #FFFFFF; font-size: 16px; font-weight: 700">Войти через Telegram</button>
+<button onClick="{{ login }}" style="height: 52px; border-radius: 16px; border: 1px solid #E6E1DF; background: #FFFFFF; color: #161213; font-size: 16px; font-weight: 600">Войти через Google</button>
+<button onClick="{{ login }}" style="height: 52px; border-radius: 16px; border: 1px solid #E6E1DF; background: #FFFFFF; color: #161213; font-size: 16px; font-weight: 600">Войти по почте</button>
+<span style="font-size: 12px; color: #6A6262; text-align: center">Без входа можно читать страницу и задавать вопросы здесь</span>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ chatsOpen }}" hint-placeholder-val="{{ false }}">
+<div class="sf-in" style="position: absolute; inset: 0; z-index: 7; background: #FFFFFF; display: flex; flex-direction: column">
+<div style="height: 56px; box-sizing: border-box; padding: 0 12px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #E6E1DF">
+<button onClick="{{ closeChats }}" aria-label="Назад к странице" style="width: 40px; height: 40px; border-radius: 20px; border: none; background: #F2F0EF; display: flex; align-items: center; justify-content: center; color: #161213"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+<span style="position: relative; width: 36px; height: 36px; border-radius: 18px; background: #161213; color: #FFFFFF; font-weight: 700; font-size: 12px; display: flex; align-items: center; justify-content: center; flex-shrink: 0">АН<span style="position: absolute; right: -1px; bottom: -1px; width: 11px; height: 11px; border-radius: 6px; background: #E3121F; border: 2px solid #FFFFFF"></span></span>
+<span style="flex: 1; display: flex; flex-direction: column"><span style="font-size: 15px; font-weight: 700">Анна Н.</span><span style="font-size: 12px; color: #9A9292">ИИ-помощница</span></span>
+</div>
+<div style="flex: 1; overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px">
+<span style="align-self: center; height: 28px; padding: 0 12px; border-radius: 14px; background: #DDF6F3; color: #0B2E2A; font-size: 12px; font-weight: 600; display: flex; align-items: center">Перенесено со страницы Анны</span>
+<sc-for list="{{ history }}" as="m" hint-placeholder-count="3">
+<sc-if value="{{ m.mine }}" hint-placeholder-val="{{ false }}"><div style="align-self: flex-end; max-width: 80%; background: #0B5A52; color: #FFFFFF; border-radius: 16px 16px 4px 16px; padding: 9px 12px; font-size: 14px; line-height: 1.4">{{ m.text }}</div></sc-if>
+<sc-if value="{{ m.ai }}" hint-placeholder-val="{{ true }}"><div style="align-self: flex-start; max-width: 86%; background: #FBE9EA; border-radius: 16px 16px 16px 4px; padding: 9px 12px; font-size: 14px; line-height: 1.45">{{ m.text }}</div></sc-if>
+</sc-for>
+</div>
+<div style="padding: 8px 12px; display: flex; gap: 8px; align-items: center; border-top: 1px solid #E6E1DF">
+<span style="flex: 1; height: 44px; border-radius: 22px; background: #F2F0EF; display: flex; align-items: center; padding: 0 14px; font-size: 15px; color: #6A6262">Сообщение</span>
+<span style="width: 44px; height: 44px; border-radius: 22px; background: #1BC6B4; color: #0B2E2A; display: flex; align-items: center; justify-content: center"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></span>
+</div>
+<div style="height: 64px; border-top: 1px solid #E6E1DF; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); padding-bottom: 6px">
+<sc-for list="{{ tabs }}" as="tb" hint-placeholder-count="5"><span style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 10px; font-weight: 600; color: {{ tb.color }}"><span style="width: 22px; height: 22px; border-radius: 7px; background: {{ tb.icon }}"></span>{{ tb.label }}</span></sc-for>
+</div>
+</div>
+</sc-if>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":844}}'>
+var BLOCKS = ['hero', 'why', 'program', 'inside', 'about', 'reviews', 'tariffs', 'faq', 'book'];
+var NAMES = { hero: 'Начало', why: 'Почему так', program: 'Программа', inside: 'Что внутри', about: 'Об Анне', reviews: 'Отзывы', tariffs: 'Цены', faq: 'Вопросы', book: 'Запись' };
+var GOALS = {
+  evening: { label: 'Перестать срываться по вечерам', a: 'Вечерние срывы чаще всего — из-за голодного дня, а не слабости. Для вас главная — 3-я неделя «Вечер и стресс», но начнём с разбора вашего дня.', week: 'Неделя 3 «Вечер и стресс»' },
+  nodiet: { label: 'Похудеть без жёстких диет', a: 'Без диет — значит, через привычки: правило тарелки вместо подсчёта калорий. Для вас главная — 2-я неделя «Тарелка без запретов».', week: 'Неделя 2 «Тарелка без запретов»' },
+  family: { label: 'Наладить питание для всей семьи', a: 'Одно меню на всех реально: основа у взрослых и детей похожа, разница в порциях. Для вас главная — 4-я неделя «Меню на неделю».', week: 'Неделя 4 «Меню на неделю»' }
+};
+var TIMES = [
+  { id: '10', label: '10–15 минут', rec: 0 },
+  { id: '30', label: 'Около получаса', rec: 1 },
+  { id: 'any', label: 'Сколько понадобится', rec: 1 }
+];
+var TARIFFS = [
+  { name: 'Сама', price: '24 900 ₸', items: ['4 недели коротких заданий', 'Рецепты и меню', 'ИИ-помощница каждый день'] },
+  { name: 'С Анной', price: '49 900 ₸', items: ['Всё из формата «Сама»', 'Личный разбор меню с Анной', 'Чат с Анной 4 недели'] }
+];
+var WEEKS = [
+  { n: 1, t: 'Разбор вашего дня', d: 'Присылаете обычное меню — Анна показывает 2–3 изменения, с которых проще начать.' },
+  { n: 2, t: 'Тарелка без запретов', d: 'Сытные блюда из привычных продуктов.' },
+  { n: 3, t: 'Вечер и стресс', d: 'Что делать, когда тянет к еде не от голода.' },
+  { n: 4, t: 'Меню на неделю', d: 'Своя система для себя и семьи.' }
+];
+var REVIEWS = [
+  { name: 'Айгерим, 34', text: 'Думала, у меня нет силы воли. Оказалось, я просто не обедала. Вечером больше не тянет к холодильнику.' },
+  { name: 'Марина, 41', text: 'Впервые худею и не считаю калории. Ем то же, только по-другому собираю тарелку.' },
+  { name: 'Дана, 37', text: 'Готовлю один ужин на всех. Дети едят, а я не стою у плиты по два часа.' }
+];
+var FAQ = [
+  { q: 'Подойдёт, если есть проблемы со здоровьем?', a: 'Программа — не лечение. При заболеваниях, беременности и кормлении грудью Анна попросит сначала посоветоваться с врачом.' },
+  { q: 'Где проходят занятия?', a: 'В SmartFlow: задания, чат с Анной и помощница — в одном месте, с телефона.' },
+  { q: 'Что, если пропущу несколько дней?', a: 'Задания не сгорают — продолжите с того места, где остановились.' },
+  { q: 'Можно вернуть деньги?', a: '[Условия возврата — пишет эксперт.]' }
+];
+var SLOTS = ['Завтра, 10:00', 'Завтра, 19:00', 'Пт, 12:00'];
+var CHIPS = [
+  { label: 'Подобрать под меня', kind: 'pick' },
+  { label: 'Сколько стоит?', kind: 'price' },
+  { label: 'Как проходит программа?', kind: 'program' },
+  { label: 'Есть отзывы?', kind: 'reviews' },
+  { label: 'Кто такая Анна?', kind: 'about' },
+  { label: 'А если я брошу?', kind: 'again' }
+];
+
+// Вопросы после каждого блока (их пишет автор воронки, варианты — эксперт).
+var QUESTIONS = {
+  hero: { text: 'Что для вас сейчас главное?', options: [
+    { label: 'Перестать срываться по вечерам', goal: 'evening', a: GOALS.evening.a, go: { label: 'Почему так бывает ↓', to: 'why' } },
+    { label: 'Похудеть без жёстких диет', goal: 'nodiet', a: GOALS.nodiet.a, go: { label: 'Почему так бывает ↓', to: 'why' } },
+    { label: 'Питание для всей семьи', goal: 'family', a: GOALS.family.a, go: { label: 'Почему так бывает ↓', to: 'why' } }
+  ] },
+  why: { text: 'Какая причина ближе всего вам?', options: [
+    { label: 'Голодный день', a: 'Это решается быстрее всего: на первой неделе Анна поможет поставить нормальный обед и перекус — и вечером станет спокойнее.', go: { label: 'Смотреть программу ↓', to: 'program' } },
+    { label: 'Жёсткие запреты', a: 'Тогда вам понравится вторая неделя: никаких «нельзя», только правило тарелки из привычных продуктов.', go: { label: 'Смотреть программу ↓', to: 'program' } },
+    { label: 'Еда от усталости', a: 'Знакомо многим. Третья неделя — как раз про вечер и стресс: что делать, когда тянет к еде не от голода.', go: { label: 'Смотреть программу ↓', to: 'program' } }
+  ] },
+  program: { text: 'Сколько времени в день у вас есть?', options: [
+    { label: '10–15 минут', time: '10', a: 'Этого хватит. Под ваше время подойдёт формат «Сама» — короткие задания каждый день.', go: { label: 'Смотреть цены ↓', to: 'tariffs' } },
+    { label: 'Около получаса', time: '30', a: 'Хватит и на задания, и на разбор с Анной — вам ближе формат «С Анной».', go: { label: 'Смотреть цены ↓', to: 'tariffs' } },
+    { label: 'Сколько понадобится', time: 'any', a: 'Тогда можно идти глубже, с личным сопровождением — формат «С Анной».', go: { label: 'Смотреть цены ↓', to: 'tariffs' } }
+  ] },
+  inside: { text: 'Что для вас важнее всего?', options: [
+    { label: 'Чтобы кто-то проверил моё меню', a: 'Это делает сама Анна: разбор вашего обычного меню есть в обоих форматах, а в «С Анной» — ещё и лично.' },
+    { label: 'Готовые рецепты', a: 'Рецепты — из обычных продуктов, без особой готовки. Их получают в обоих форматах.' },
+    { label: 'Поддержка каждый день', a: 'Я рядом каждый день: напомню, отвечу сразу, поддержу в трудный вечер. А с вопросами посложнее — к Анне.' }
+  ] },
+  about: { text: 'Хотите задать вопрос лично Анне?', options: [
+    { label: 'Да', a: 'Напишите его в поле внизу — я передам. Ответ Анны придёт в раздел «Чаты».', go: { label: 'Написать вопрос', to: 'input' } },
+    { label: 'Пока нет', a: 'Хорошо. Если появится — поле внизу всегда под рукой.' }
+  ] },
+  reviews: { text: 'Узнали себя в каком-то отзыве?', options: [
+    { label: 'Как у Айгерим — срываюсь вечером', goal: 'evening', a: 'Тогда начнём, как и она, с разбора вашего дня — обычно причина там.', go: { label: 'Смотреть цены ↓', to: 'tariffs' } },
+    { label: 'Как у Марины — диеты', goal: 'nodiet', a: 'Значит, вам подойдёт путь без подсчёта калорий — через правило тарелки.', go: { label: 'Смотреть цены ↓', to: 'tariffs' } },
+    { label: 'Как у Даны — семья', goal: 'family', a: 'Тогда цель — одно меню на всех. Это 4-я неделя программы.', go: { label: 'Смотреть цены ↓', to: 'tariffs' } }
+  ] },
+  tariffs: { text: 'Какой формат вам ближе?', options: [
+    { label: 'Сама', a: 'Хороший выбор, чтобы начать. Первый шаг — бесплатный разбор с Анной: она подскажет, с чего начать именно вам.', go: { label: 'Записаться на разбор ↓', to: 'book' } },
+    { label: 'С Анной', a: 'Отлично — так быстрее всего увидеть, что работает у вас. Начнём с бесплатного разбора.', go: { label: 'Записаться на разбор ↓', to: 'book' } },
+    { label: 'Пока не знаю', a: function (s) { return s.time ? 'По вашему времени ближе «' + (s.time === '10' ? 'Сама' : 'С Анной') + '». А на разборе Анна поможет решить окончательно.' : 'Ответьте выше в программе, сколько у вас времени, — подскажу. Или спросите Анну на бесплатном разборе.'; }, go: { label: 'Записаться на разбор ↓', to: 'book' } }
+  ] },
+  faq: { text: 'Остался вопрос?', options: [
+    { label: 'Да, напишу', a: 'Пишите в поле внизу — отвечу сразу, а если не знаю, передам Анне.', go: { label: 'Написать вопрос', to: 'input' } },
+    { label: 'Нет, всё понятно', a: 'Тогда следующий шаг — бесплатный разбор с Анной, 15 минут.', go: { label: 'Записаться ↓', to: 'book' } }
+  ] }
+};
+
+// Макет: вместо настоящего ИИ — узнавание темы по словам. В продукте ИИ отвечает по материалам эксперта и выбирает блок.
+function route(text) {
+  var t = text.toLowerCase();
+  if (/здоров|болез|диабет|щитовид|беремен|кормлю|грудн|давлен|аллерг|врач|после родов/.test(t)) return { kind: 'safety' };
+  if (/цен|стои|тариф|оплат|рассроч|деньг|₸/.test(t)) return { kind: 'price' };
+  if (/возврат|вернуть/.test(t)) return { kind: 'refund' };
+  if (/дет|ребён|ребен|сем|муж/.test(t)) return { kind: 'goal', goal: 'family' };
+  if (/вечер|сладк|срыв|ночь|заеда|стресс/.test(t)) return { kind: 'goal', goal: 'evening' };
+  if (/калор|диет|похуд|вес|кг|форм/.test(t)) return { kind: 'goal', goal: 'nodiet' };
+  if (/не получ|пробовал|брошу|бросаю|сорвусь|не хватит|пропущ/.test(t)) return { kind: 'again' };
+  if (/отзыв|результат|помогло/.test(t)) return { kind: 'reviews' };
+  if (/анна|кто она|опыт|образован|диплом/.test(t)) return { kind: 'about' };
+  if (/недел|программ|как проход|как работает|формат|сколько времени|первая/.test(t)) return { kind: 'program' };
+  if (/запис|купить|хочу начать|беру/.test(t)) return { kind: 'book' };
+  return { kind: 'unknown' };
+}
+
+function fresh() {
+  return { wins: [], cur: 'hero', goal: null, time: null, faqOpen: -1, slot: -1, booked: false, draft: '', bookHl: false,
+    auth: false, chats: false, lastWin: -1, nextIdx: 0, asked: {}, qa: {}, back: [],
+    history: [{ from: 'ai', text: 'Здравствуйте! Я ИИ-помощница Анны. Спрашивайте прямо на странице — отвечу под вас.' }] };
+}
+
+class Component extends DCLogic {
+  constructor(props) { super(props); this.state = fresh(); this.timers = []; this.els = {}; this.go = null; this.uid = 1; }
+  componentWillUnmount() { this.timers.forEach(function (x) { clearTimeout(x); }); }
+  componentDidUpdate() {
+    if (this.go && this.scroller) {
+      var el = this.els[this.go];
+      this.go = null;
+      if (el) {
+        var from = this.scroller.scrollTop, to = Math.max(0, el.offsetTop - 8);
+        // Запоминаем, где человек читал, если прыжок далёкий — как «вернуться» в Telegram и WhatsApp.
+        if (Math.abs(to - from) > 250) {
+          this.jumpAt = Date.now();
+          this.setState({ back: this.state.back.concat([{ top: from, name: NAMES[this.state.cur], up: to > from }]).slice(-5) });
+        }
+        this.scroller.scrollTo({ top: to, behavior: 'smooth' });
+      }
+    }
+  }
+  goBack() {
+    var b = this.state.back; if (!b.length || !this.scroller) return;
+    var last = b[b.length - 1];
+    this.jumpAt = Date.now();
+    this.scroller.scrollTo({ top: last.top, behavior: 'smooth' });
+    this.setState({ back: b.slice(0, -1) });
+  }
+  later(fn, ms) { var self = this; this.timers.push(setTimeout(function () { fn.call(self); }, ms)); }
+  scrollToKey(key) { this.go = key; this.forceUpdate(); }
+
+  // Новое окошко «Под вас» встаёт сразу под нужным блоком; лендинг идёт дальше за ним.
+  addWin(block, q, data, delay) {
+    var id = this.uid++;
+    var s = this.state;
+    var w = Object.assign({ id: id, block: block, q: q, typing: true, open: true }, data);
+    var asked = Object.assign({}, s.asked); if (data.chip) asked[data.chip] = true;
+    this.go = 'w' + id;
+    this.setState({ wins: s.wins.concat([w]), lastWin: id, draft: '', asked: asked, history: s.history.concat([{ from: 'me', text: q }]) });
+    this.later(function () {
+      var st = this.state;
+      var wins = st.wins.map(function (x) { return x.id === id ? Object.assign({}, x, { typing: false }) : x; });
+      var h = st.history.concat(data.a ? [{ from: 'ai', text: data.a }] : []);
+      this.setState({ wins: wins, history: h });
+    }, delay || 1000);
+  }
+  patchWin(id, patch, note) {
+    var s = this.state;
+    var wins = s.wins.map(function (x) { return x.id === id ? Object.assign({}, x, patch) : x; });
+    this.setState(Object.assign({ wins: wins, history: s.history.concat(note || []) }, patch.goal ? { goal: patch.goal } : {}, patch.time ? { time: patch.time } : {}));
+  }
+  handle(q, r, chip) {
+    var s = this.state;
+    var c = chip ? { chip: chip } : {};
+    if (r.kind === 'pick') { this.addWin('why', q, Object.assign({ kind: 'pick', a: 'Что для вас сейчас главное? Отвечу и подскажу, на что смотреть на этой странице.' }, c), 700); return; }
+    if (r.kind === 'goal') { this.addWin('why', q, Object.assign({ kind: 'goal', goal: r.goal, a: GOALS[r.goal].a }, c)); this.setState({ goal: r.goal }); return; }
+    if (r.kind === 'price') { this.addWin('tariffs', q, Object.assign({ kind: 'price', a: '' }, c)); return; }
+    if (r.kind === 'program') { this.addWin('program', q, Object.assign({ kind: 'text', a: s.goal ? 'Программа — 4 недели по одному шагу. Для вас главная — ' + GOALS[s.goal].week + '. Задания — от 10 минут в день.' : 'Программа — 4 недели по одному шагу, задания от 10 минут в день. Первая неделя — разбор вашего обычного дня.' }, c)); return; }
+    if (r.kind === 'reviews') { this.addWin('reviews', q, Object.assign({ kind: 'text', a: s.goal === 'family' ? 'Ближе всего к вам отзыв Даны: она готовит один ужин на всех. Листайте отзывы выше.' : (s.goal === 'nodiet' ? 'Ближе всего к вам отзыв Марины — худеет без подсчёта калорий.' : 'Ближе всего к частому запросу — отзыв Айгерим про вечерние срывы.') }, c)); return; }
+    if (r.kind === 'about') { this.addWin('about', q, Object.assign({ kind: 'text', a: 'Анна — нутрициолог с 8 годами практики. Она работает с обычной жизнью: работа, дети, усталость. Вопрос лично ей можно задать в чате.' }, c)); return; }
+    if (r.kind === 'again') { this.addWin('program', q, Object.assign({ kind: 'text', a: 'Срывы бывают у всех. Поэтому здесь один небольшой шаг в неделю, а я рядом каждый день: напомню и поддержу в трудный вечер. Пропущенные задания не сгорают.' }, c)); return; }
+    if (r.kind === 'safety') { this.addWin('faq', q, Object.assign({ kind: 'text', handoff: true, a: 'Программа — не лечение: в вашем случае Анна попросит сначала посоветоваться с врачом. Я передала ваш вопрос Анне лично.' }, c)); this.setState({ faqOpen: 0 }); return; }
+    if (r.kind === 'refund') { this.addWin('faq', q, Object.assign({ kind: 'text', a: 'Условия возврата Анна описала в частых вопросах — открыла их выше.' }, c)); this.setState({ faqOpen: 3 }); return; }
+    if (r.kind === 'book') { this.jumpBook(); return; }
+    this.addWin(s.cur, q, { kind: 'text', handoff: true, a: 'Точного ответа на странице нет, угадывать не буду. Передала вопрос Анне — она ответит лично.' });
+  }
+  jumpBook() {
+    this.go = 'b-book';
+    this.setState({ bookHl: true });
+    this.later(function () { this.setState({ bookHl: false }); }, 2200);
+  }
+
+  // Вопрос после блока: нажал вариант → сразу «печатает» → ответ тут же, под вопросом.
+  qView(b) {
+    var self = this, s = this.state;
+    var Q = QUESTIONS[b];
+    if (!Q) return { hasQ: false };
+    var st = s.qa[b] || {};
+    var picked = st.pick;
+    var opt = picked !== undefined ? Q.options[picked] : null;
+    var v = { hasQ: true, qText: Q.text, qTyping: !!st.typing, qHas: !!opt && !st.typing, qAnswer: '', qHasAction: false, qActionLabel: '', qAction: null, qActionBg: '#1BC6B4', qActionColor: '#0B2E2A' };
+    v.qOpts = Q.options.map(function (o, i) {
+      var on = picked === i;
+      return { label: o.label, border: on ? '2px solid #0B5A52' : '1px solid #9FD9D1', bg: on ? '#0B5A52' : '#FFFFFF', color: on ? '#FFFFFF' : '#161213',
+        pick: function () { self.answerQ(b, i); } };
+    });
+    if (opt) {
+      v.qAnswer = typeof opt.a === 'function' ? opt.a(s) : opt.a;
+      if (opt.go) {
+        v.qHasAction = true; v.qActionLabel = opt.go.label;
+        if (opt.go.to === 'book') { v.qActionBg = '#E3121F'; v.qActionColor = '#FFFFFF'; v.qAction = function () { self.jumpBook(); }; }
+        else if (opt.go.to === 'input') { v.qAction = function () { if (self.inputEl) self.inputEl.focus(); }; }
+        else { v.qAction = function () { self.scrollToKey('b-' + opt.go.to); }; }
+      }
+    }
+    return v;
+  }
+  answerQ(b, i) {
+    var s = this.state, Q = QUESTIONS[b], o = Q.options[i];
+    var qa = Object.assign({}, s.qa); qa[b] = { pick: i, typing: true };
+    var patch = { qa: qa, history: s.history.concat([{ from: 'ai', text: Q.text }, { from: 'me', text: o.label }]) };
+    if (o.goal) patch.goal = o.goal;
+    if (o.time) patch.time = o.time;
+    this.setState(patch);
+    this.later(function () {
+      var st = this.state, q2 = Object.assign({}, st.qa); q2[b] = { pick: i, typing: false };
+      var ans = typeof o.a === 'function' ? o.a(st) : o.a;
+      this.setState({ qa: q2, history: st.history.concat([{ from: 'ai', text: ans }]) });
+    }, 700);
+  }
+
+  winView(w) {
+    var self = this, s = this.state;
+    var v = { isWin: true, ref: function (el) { self.els['w' + w.id] = el; }, anim: w.id === s.lastWin ? 'sf-in' : '', q: w.q, typing: w.typing, ready: !w.typing,
+      open: w.open, toggleLabel: w.open ? 'Свернуть' : 'Открыть', headTail: w.open ? '· ответ ИИ-помощницы' : '· «' + w.q + '»',
+      toggle: function () { self.patchWin(w.id, { open: !w.open }); },
+      a: w.a || '', chosen: [], hasOptions: false, options: [], hasRec: false, recName: '', recPrice: '', handoff: !!w.handoff, hasJump: false, jumpLabel: '', jump: null };
+    function rec(timeId) { var tm = TIMES.filter(function (x) { return x.id === timeId; })[0]; var tf = TARIFFS[tm.rec]; v.hasRec = true; v.recName = tf.name; v.recPrice = tf.price; }
+    function timeOpts(after) {
+      return TIMES.map(function (tm) { return { label: tm.label, pick: function () { self.patchWin(w.id, Object.assign({ time: tm.id }, after || {}), [{ from: 'me', text: tm.label }, { from: 'ai', text: 'Под ваше время подойдёт «' + TARIFFS[tm.rec].name + '».' }]); } }; });
+    }
+    if (w.kind === 'pick') {
+      if (!w.goal) {
+        v.hasOptions = true;
+        v.options = Object.keys(GOALS).map(function (id) { return { label: GOALS[id].label, pick: function () { self.patchWin(w.id, { goal: id }, [{ from: 'me', text: GOALS[id].label }, { from: 'ai', text: GOALS[id].a }]); } }; });
+      } else if (!w.time) {
+        v.chosen = [GOALS[w.goal].label];
+        v.a = GOALS[w.goal].a + ' И ещё: сколько времени в день у вас есть?';
+        v.hasOptions = true; v.options = timeOpts();
+      } else {
+        v.chosen = [GOALS[w.goal].label, TIMES.filter(function (x) { return x.id === w.time; })[0].label];
+        v.a = GOALS[w.goal].a;
+        rec(w.time);
+        v.hasJump = true; v.jumpLabel = 'Смотреть программу ↓'; v.jump = function () { self.scrollToKey('b-program'); };
+      }
+    }
+    if (w.kind === 'goal') { v.hasJump = true; v.jumpLabel = 'Смотреть программу ↓'; v.jump = function () { self.scrollToKey('b-program'); }; }
+    if (w.kind === 'price') {
+      var t = w.time || s.time;
+      if (!t) { v.a = 'Два формата: «Сама» — 24 900 ₸ и «С Анной» — 49 900 ₸. Сколько времени в день у вас есть? Подскажу, какой ближе.'; v.hasOptions = true; v.options = timeOpts(); }
+      else { v.a = 'Два формата: «Сама» — 24 900 ₸ и «С Анной» — 49 900 ₸. Под ваше время ближе этот:'; rec(t); }
+    }
+    return v;
+  }
+
+  renderVals() {
+    var self = this, s = this.state;
+    var items = [];
+    BLOCKS.forEach(function (b) {
+      // Сначала личные окошки «Под вас», потом общий блок эксперта на ту же тему, потом вопрос после блока.
+      s.wins.filter(function (w) { return w.block === b; }).forEach(function (w) { items.push(self.winView(w)); });
+      var it = Object.assign({ ref: function (el) { self.els['b-' + b] = el; }, isWin: false }, self.qView(b));
+      it['is' + b.charAt(0).toUpperCase() + b.slice(1)] = true;
+      items.push(it);
+    });
+
+    var curIdx = BLOCKS.indexOf(s.cur);
+    var track = BLOCKS.map(function (b, i) {
+      return { name: NAMES[b], bar: i === curIdx ? '#161213' : (i < curIdx ? '#9A9292' : '#E6E1DF'),
+        mark: s.wins.some(function (w) { return w.block === b; }), go: function () { self.scrollToKey('b-' + b); } };
+    });
+
+    var chips = CHIPS.filter(function (c) { return !s.asked[c.kind]; }).slice(0, 4).map(function (c) {
+      return { label: c.label, pick: function () { self.handle(c.label, { kind: c.kind }, c.kind); } };
+    });
+
+    var slotSel = s.slot >= 0;
+    return {
+      items: items, track: track,
+      trackNum: (curIdx + 1) + ' из ' + BLOCKS.length,
+      trackName: NAMES[s.cur],
+      hasWins: s.wins.length > 0, winCount: s.wins.length,
+      nextWin: function () { var ws = self.state.wins; if (!ws.length) return; var i = self.state.nextIdx % ws.length; self.go = 'w' + ws[i].id; self.setState({ nextIdx: i + 1 }); },
+      weeks: WEEKS, reviews: REVIEWS, tariffs: TARIFFS,
+      faq: FAQ.map(function (f, i) { var open = s.faqOpen === i; return { q: f.q, a: f.a, open: open, sign: open ? '–' : '+', toggle: function () { self.setState({ faqOpen: open ? -1 : i }); } }; }),
+      slots: SLOTS.map(function (l, j) { var sel = s.slot === j; return { label: l, border: sel ? '2px solid #1BC6B4' : '1px solid #4A4343', bg: sel ? '#1BC6B4' : 'transparent', color: sel ? '#0B2E2A' : '#FFFFFF', pick: function () { self.setState({ slot: j }); } }; }),
+      bookBtnBg: slotSel ? '#E3121F' : '#4A4343', bookBtnLabel: slotSel ? 'Записаться на ' + SLOTS[s.slot] : 'Выберите время',
+      confirmBook: function () { if (self.state.slot >= 0) self.setState({ booked: true }); },
+      booked: s.booked, notBooked: !s.booked, slotLabel: slotSel ? SLOTS[s.slot] : '',
+      bookHl: s.bookHl ? '0 0 0 4px #1BC6B4' : 'none',
+      toBook: function () { self.jumpBook(); },
+      startPick: function () { self.handle('Подобрать под меня', { kind: 'pick' }, 'pick'); },
+      chips: chips,
+      draft: s.draft, onType: function (e) { self.setState({ draft: e.target.value }); },
+      submit: function (e) { if (e && e.preventDefault) e.preventDefault(); var t = (self.state.draft || '').trim(); if (!t) return; self.handle(t, route(t)); },
+      onScroll: function () {
+        var sc = self.scroller; if (!sc) return;
+        var y = sc.scrollTop + 140, cur = 'hero';
+        BLOCKS.forEach(function (b) { var el = self.els['b-' + b]; if (el && el.offsetTop <= y) cur = b; });
+        if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) cur = 'book';
+        if (cur !== self.state.cur) self.setState({ cur: cur });
+        var bk = self.state.back;
+        if (bk.length && Date.now() - (self.jumpAt || 0) > 1200 && Math.abs(sc.scrollTop - bk[bk.length - 1].top) < 40) self.setState({ back: bk.slice(0, -1) });
+      },
+      hasBack: s.back.length > 0,
+      backLabel: s.back.length ? s.back[s.back.length - 1].name : '',
+      backArrow: s.back.length && s.back[s.back.length - 1].up ? 'M12 19V5M6 11l6-6 6 6' : 'M12 5v14M6 13l6 6 6-6',
+      backMore: s.back.length > 1, backCount: s.back.length,
+      goBack: function () { self.goBack(); },
+      dropBack: function () { self.setState({ back: [] }); },
+      authOpen: s.auth && !s.chats,
+      authText: s.wins.length ? 'Все ваши вопросы и ответы со страницы (' + s.wins.length + ') перейдут в раздел «Чаты». Там же придёт ответ Анны.' : 'Переписка с помощницей и ответы Анны будут в разделе «Чаты».',
+      openAuth: function () { self.setState({ auth: true }); },
+      closeAuth: function () { self.setState({ auth: false }); },
+      login: function () { self.setState({ auth: false, chats: true }); },
+      chatsOpen: s.chats,
+      closeChats: function () { self.setState({ chats: false }); },
+      history: s.history.map(function (m) { return { text: m.text, mine: m.from === 'me', ai: m.from === 'ai' }; }),
+      tabs: ['Комьюнити', 'Маркетплейс', 'Бадди', 'Чаты', 'Настройки'].map(function (l) { var on = l === 'Чаты'; return { label: l, color: on ? '#0B5A52' : '#9A9292', icon: on ? '#1BC6B4' : '#E6E1DF' }; }),
+      setScroller: function (el) { self.scroller = el; },
+      setInput: function (el) { self.inputEl = el; },
+      restart: function () { self.timers.forEach(function (x) { clearTimeout(x); }); self.timers = []; if (self.scroller) self.scroller.scrollTop = 0; self.setState(fresh()); }
+    };
+  }
+}
+</script>
+</body>
+</html>
