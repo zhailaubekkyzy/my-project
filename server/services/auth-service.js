@@ -249,6 +249,14 @@ function generateSessionToken(user, { expiresIn = config.jwtExpiresIn } = {}) {
 }
 
 /**
+ * Пропуск гостя живого лендинга (docs/LIVE-LANDING.md, п. 9): guest: true — его принимают только /api/landing/*
+ * и вход (для переноса); requireAuth отвечает GUEST_NOT_ALLOWED.
+ */
+function generateGuestToken(guest) {
+  return jwt.sign({ userId: guest.id, guest: true, roles: ['guest'] }, config.jwtSecret, { expiresIn: config.guestJwtExpiresIn });
+}
+
+/**
  * Verify JWT token
  */
 function verifySessionToken(token) {
@@ -265,5 +273,6 @@ module.exports = {
   verifyTelegramInitData,
   findOrCreateTelegramUser,
   generateSessionToken,
+  generateGuestToken,
   verifySessionToken
 };

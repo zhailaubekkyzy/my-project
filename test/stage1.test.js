@@ -5439,6 +5439,176 @@ async function runAllTests() {
     }
   });
 
+  // ---------- Живой лендинг, шаг 1 (docs/LIVE-LANDING.md): гость без входа и перенос при входе ----------
+  const landingService = require('../server/services/landing-service');
+  const landingLogin = async (email, guestToken) => {
+    await db.run('DELETE FROM email_codes WHERE email = ?', [email]);
+    const a = await api('POST', '/api/auth/email/start', null, { email });
+    return (await api('POST', '/api/auth/email/verify', null, { email, code: a.body.devCode, guestToken })).body;
+  };
+  const SI_AUTHOR = { type: 'si' };
+  const CLIENT_AUTHOR = { type: 'client' };
+  const projA = projectA;
+  const projB = (await projectService.getUserProjects(expertB_InternalId)).owned[0];
+
+  await test('106. Лендинг: гость — один на устройство; второй запрос с его пропуском не создаёт нового', async () => {
+    await db.run('DELETE FROM email_codes'); // лимит писем с одного адреса за час: в тестах все письма с одного адреса
+    const first = await api('POST', '/api/landing/guest', null, { lang: 'en' });
+    assert.strictEqual(first.status, 201);
+    assert.strictEqual(first.body.created, true);
+    const guest = await db.get('SELECT * FROM users WHERE id = ?', [first.body.guest.id]);
+    assert.strictEqual(Number(guest.is_guest), 1);
+    assert.strictEqual(guest.lang, 'en');
+    assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM platform_subscriptions WHERE user_id = ?`, [guest.id])).n), 0, 'A guest gets no subscription');
+    const again = await api('POST', '/api/landing/guest', first.body.token, {});
+    assert.strictEqual(again.status, 200);
+    assert.strictEqual(again.body.created, false);
+    assert.strictEqual(again.body.guest.id, guest.id, 'The same guest');
+    assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM users WHERE id = ?`, [guest.id])).n), 1);
+    // A signed-in person needs no guest
+    assert.strictEqual((await api('POST', '/api/landing/guest', tokenClient, {})).status, 409);
+    // Not found in the people search
+    const found = await api('GET', '/api/people/search?q=' + encodeURIComponent('Гость'), tokenClient);
+    assert(!((found.body && (found.body.people || found.body.results)) || []).some(p => p.id === guest.id), 'Guests are not in the search');
+  });
+
+  await test('107. Лендинг: гостевой пропуск не открывает ничего, кроме лендинга и входа', async () => {
+    const g = (await api('POST', '/api/landing/guest', null, {})).body;
+    for (const url of ['/api/chat', '/api/auth/me', '/api/projects', '/api/me/pulse', '/api/buddy/messages']) {
+      const r = await api('GET', url, g.token);
+      assert.strictEqual(r.status, 401, url);
+      assert.strictEqual(r.body.code, 'GUEST_NOT_ALLOWED', url);
+    }
+    assert.strictEqual((await api('POST', `/api/chat/${projA.slug}/messages`, g.token, { text: 'Привет' })).body.code, 'GUEST_NOT_ALLOWED');
+    // Where signing in is optional, a guest pass counts as no sign-in (the page works as for anyone)
+    assert.strictEqual((await api('GET', '/api/templates', g.token)).status, 200);
+  });
+
+  await test('108. Лендинг: гость у двух экспертов → вход по почте → обе переписки в «Чатах» аккаунта', async () => {
+    const g = (await api('POST', '/api/landing/guest', null, {})).body;
+    const leadA = await chatService.leadForUser(projA, g.guest.id);
+    await chatService.saveMessage(leadA, SI_AUTHOR, 'Что для вас сейчас главное?');
+    await chatService.saveMessage(leadA, CLIENT_AUTHOR, 'Перестать срываться по вечерам');
+    await chatService.saveMessage(leadA, SI_AUTHOR, 'Понимаю…');
+    const leadB = await chatService.leadForUser(projB, g.guest.id);
+    await chatService.saveMessage(leadB, CLIENT_AUTHOR, 'Сколько стоит?');
+    await db.run(`INSERT INTO landing_progress (project_id, user_id, max_block, max_index) VALUES (?, ?, 'program', 2)`, [projA.id, g.guest.id]);
+
+    const res = await landingLogin('landing.two@example.com', g.token);
+    assert(res.token, 'Signed in');
+    assert.deepStrictEqual(res.claimed, { clients: 2, messages: 4 });
+    const me = res.user.id;
+    const mine = await db.all('SELECT * FROM clients WHERE external_client_id = ? ORDER BY project_id', [me]);
+    assert.strictEqual(mine.length, 2, 'A chat with each SI-seller');
+    assert(mine.every(c => c.name === 'landing.two'), 'The client now has the account name');
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE external_client_id = ?', [g.guest.id])).n), 0);
+    const msgs = await api('GET', `/api/chat/${projA.slug}/messages`, res.token);
+    assert.deepStrictEqual(msgs.body.messages.map(m => m.text), ['Что для вас сейчас главное?', 'Перестать срываться по вечерам', 'Понимаю…']);
+    assert((await api('GET', '/api/chat', res.token)).body.chats.some(c => c.slug === projA.slug), 'In the «Чаты» list');
+    assert.strictEqual((await db.get('SELECT max_block FROM landing_progress WHERE project_id = ? AND user_id = ?', [projA.id, me])).max_block, 'program');
+    // The guest pass is used up: it is not the same guest any more
+    assert.strictEqual(await landingService.guestFromToken(g.token), null);
+    assert.strictEqual((await db.get('SELECT merged_into FROM users WHERE id = ?', [g.guest.id])).merged_into, me);
+    const next = await api('POST', '/api/landing/guest', g.token, {});
+    assert.strictEqual(next.body.created, true, 'A used guest pass gives a new guest');
+    assert.notStrictEqual(next.body.guest.id, g.guest.id);
+  });
+
+  await test('109. Лендинг: перенос в уже существующую переписку — одна переписка, статус «дальше», лишнего не появилось', async () => {
+    const acc = await landingLogin('landing.merge@example.com');
+    const accLead = await chatService.leadForUser(projA, acc.user.id);
+    await chatService.saveMessage(accLead, CLIENT_AUTHOR, 'Первое от аккаунта');
+    await db.run(`INSERT INTO landing_progress (project_id, user_id, max_block, max_index, views) VALUES (?, ?, 'why', 1, 2)`, [projA.id, acc.user.id]);
+    const g = (await api('POST', '/api/landing/guest', null, {})).body;
+    const gLead = await chatService.leadForUser(projA, g.guest.id);
+    await chatService.saveMessage(gLead, CLIENT_AUTHOR, 'От гостя со страницы');
+    await db.run(`UPDATE clients SET funnel_status = 'objections', qualification_answers = ? WHERE id = ?`, [JSON.stringify({ time: '10' }), gLead.id]);
+    await db.run(`INSERT INTO client_events (id, project_id, client_id, type, actor) VALUES (?, ?, ?, 'client_message', 'client')`, ['ev_land_' + Date.now(), projA.id, gLead.id]).catch(() => {});
+    await db.run(`INSERT INTO landing_progress (project_id, user_id, max_block, max_index, views) VALUES (?, ?, 'pricing', 6, 1)`, [projA.id, g.guest.id]);
+    const before = Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE project_id = ?', [projA.id])).n);
+
+    const res = await landingLogin('landing.merge@example.com', g.token);
+    assert.deepStrictEqual(res.claimed, { clients: 1, messages: 1 });
+    const rows = await db.all('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [projA.id, acc.user.id]);
+    assert.strictEqual(rows.length, 1, 'One chat with this SI-seller');
+    assert.strictEqual(rows[0].id, accLead.id, 'The account keeps its own chat');
+    assert.strictEqual(rows[0].funnel_status, 'objections', 'The further status wins');
+    assert.strictEqual(JSON.parse(rows[0].qualification_answers).time, '10', 'Answers from the page are kept');
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE project_id = ?', [projA.id])).n), before - 1, 'Exactly the guest client is gone');
+    const texts = (await db.all('SELECT text FROM conversations WHERE client_id = ? ORDER BY id', [accLead.id])).map(r => r.text);
+    assert.deepStrictEqual(texts, ['Первое от аккаунта', 'От гостя со страницы'], 'Messages merged in time order');
+    const prog = await db.get('SELECT * FROM landing_progress WHERE project_id = ? AND user_id = ?', [projA.id, acc.user.id]);
+    assert.strictEqual(prog.max_block, 'pricing');
+    assert.strictEqual(Number(prog.views), 3);
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM landing_progress WHERE user_id = ?', [g.guest.id])).n), 0);
+  });
+
+  await test('110. Лендинг: не гостевой или уже перенесённый пропуск — переноса нет, вход работает', async () => {
+    const other = await landingLogin('landing.other@example.com');
+    const otherLead = await chatService.leadForUser(projA, other.user.id);
+    await chatService.saveMessage(otherLead, CLIENT_AUTHOR, 'Чужая переписка');
+    // Someone tries to pass a real person's session as a «guest» pass: nothing moves
+    const res = await landingLogin('landing.thief@example.com', other.token);
+    assert(res.token);
+    assert.strictEqual(res.claimed, null);
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE external_client_id = ?', [other.user.id])).n), 1, 'The other person keeps their chat');
+    // A used guest pass moves nothing a second time
+    const g = (await api('POST', '/api/landing/guest', null, {})).body;
+    await chatService.saveMessage(await chatService.leadForUser(projB, g.guest.id), CLIENT_AUTHOR, 'Вопрос');
+    assert.strictEqual((await landingLogin('landing.once@example.com', g.token)).claimed.clients, 1);
+    const twice = await landingLogin('landing.twice@example.com', g.token);
+    assert.strictEqual(twice.claimed, null);
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE external_client_id = ?', [twice.user.id])).n), 0);
+    // Telegram sign-in takes the guest pass too
+    const g2 = (await api('POST', '/api/landing/guest', null, {})).body;
+    await chatService.saveMessage(await chatService.leadForUser(projA, g2.guest.id), CLIENT_AUTHOR, 'Из Telegram');
+    const tgUser = { id: 300777, first_name: 'Лендинг', username: 'landing_tg' };
+    const tg = await api('POST', '/api/auth/telegram', null, { initData: createTelegramInitData(process.env.TELEGRAM_BOT_TOKEN, tgUser), guestToken: g2.token });
+    assert.strictEqual(tg.status, 200);
+    assert.deepStrictEqual(tg.body.claimed, { clients: 1, messages: 1 });
+  });
+
+  await test('111. Миграция 041: таблицы и поля живого лендинга, RLS на новых таблицах', async () => {
+    const sql = fs.readFileSync(path.join(__dirname, '../server/db/migrations/041_live_landing.sql'), 'utf8');
+    assert(sql.includes('ALTER TABLE landing_pages ENABLE ROW LEVEL SECURITY'));
+    assert(sql.includes('ALTER TABLE landing_progress ENABLE ROW LEVEL SECURITY'));
+    await db.get('SELECT project_id, status, blocks, chips, structure_from, published_at FROM landing_pages LIMIT 1');
+    await db.get('SELECT project_id, user_id, max_block, max_index, views FROM landing_progress LIMIT 1');
+    await db.get('SELECT landing_block, landing_kind, landing_window FROM conversations LIMIT 1');
+    await db.get('SELECT is_guest, merged_into FROM users LIMIT 1');
+    if (TEST_DRIVER === 'postgres') {
+      const rls = await db.all(`SELECT relname, relrowsecurity FROM pg_class WHERE relname IN ('landing_pages', 'landing_progress')`);
+      assert.strictEqual(rls.length, 2);
+      assert(rls.every(r => r.relrowsecurity === true || r.relrowsecurity === 't'), 'RLS is on');
+    }
+  });
+
+  await test('112. Лендинг: «будильник» убирает пустых и давних гостей, людей не трогает', async () => {
+    const now = new Date();
+    const ago = (days) => new Date(now.getTime() - days * 86400 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+    const empty = await landingService.createGuest();
+    const active = await landingService.createGuest();
+    const idle = await landingService.createGuest();
+    const young = await landingService.createGuest();
+    await db.run('UPDATE users SET created_at = ? WHERE id IN (?, ?, ?)', [ago(120), empty.id, active.id, idle.id]);
+    const activeLead = await chatService.leadForUser(projA, active.id);
+    await chatService.saveMessage(activeLead, CLIENT_AUTHOR, 'Недавний вопрос');
+    await db.run('UPDATE clients SET last_activity = ? WHERE id = ?', [ago(10), activeLead.id]);
+    const idleLead = await chatService.leadForUser(projA, idle.id);
+    await chatService.saveMessage(idleLead, CLIENT_AUTHOR, 'Давний вопрос');
+    await db.run('UPDATE clients SET last_activity = ? WHERE id = ?', [ago(100), idleLead.id]);
+    await db.run('UPDATE users SET created_at = ? WHERE id = ?', [ago(400), expertA_InternalId]);
+    await landingService.cleanupGuests(now);
+    const exists = async (id) => Number((await db.get('SELECT COUNT(*) AS n FROM users WHERE id = ?', [id])).n) === 1;
+    assert.strictEqual(await exists(empty.id), false, 'An empty old guest is removed');
+    assert.strictEqual(await exists(idle.id), false, 'A guest idle for 90 days is removed');
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE id = ?', [idleLead.id])).n), 0, 'with their chat');
+    assert.strictEqual(await exists(active.id), true, 'A guest with a recent chat stays');
+    assert.strictEqual(await exists(young.id), true, 'A new guest stays');
+    assert.strictEqual(await exists(expertA_InternalId), true, 'People are never touched');
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM conversations WHERE client_id = ?', [activeLead.id])).n), 1);
+  });
+
   await new Promise(resolve => httpServer.close(resolve));
 
   console.log('\n------------------------------------------------------');
