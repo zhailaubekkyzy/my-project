@@ -16,6 +16,7 @@ scheduler.register('buddy-reminders', require('./services/buddy-service').runRem
 scheduler.register('meeting-reminders', require('./services/calendar-service').runMeetingReminders);
 scheduler.register('broadcasts', require('./services/broadcast-service').runBroadcasts);
 scheduler.register('buddy-welcome', require('./services/welcome-service').runWelcomes);
+scheduler.register('guest-cleanup', require('./services/landing-service').runGuestCleanup);
 const errorHandler = require('./middleware/error-handler');
 const { renderIndexHtml } = require('./asset-version');
 
@@ -153,6 +154,7 @@ app.use('/api/groups', require('./routes/groups'));
 app.use('/api/communities', require('./routes/communities'));
 app.use('/api/ready-funnels', require('./routes/ready-funnels'));
 app.use('/api/push', require('./routes/push'));
+app.use('/api/landing', require('./routes/landing'));
 
 // Serve ONLY the public frontend assets. The repository root also holds server code,
 // package.json, migrations and scripts — none of it may be reachable over HTTP.

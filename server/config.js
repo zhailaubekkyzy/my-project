@@ -52,6 +52,15 @@ const config = {
   jwtExpiresIn: '7d',
   // Signed in from a browser or the installed app (by e-mail): no Telegram to sign in again on every open
   webJwtExpiresIn: '90d',
+  // Живой лендинг (docs/LIVE-LANDING.md): гость без входа — один на устройство на все лендинги, пропуск на 30 дней;
+  // при входе всё, что он сделал на страницах, переносится в аккаунт
+  guestJwtExpiresIn: '30d',
+  landingGuestAiPerDay: Math.max(0, parseInt(process.env.LANDING_GUEST_AI_PER_DAY || '5', 10) || 0),
+  landingGuestAiPerIp: Math.max(0, parseInt(process.env.LANDING_GUEST_AI_PER_IP || '30', 10) || 0),
+  // Новых гостей с одного адреса в час (защита от того, кто плодит гостей)
+  landingGuestsPerIpHour: 20,
+  // Cloudflare Turnstile («я не робот») при выдаче гостя: проверяется, только если ключ есть в Railway
+  turnstileSecretKey: (process.env.TURNSTILE_SECRET_KEY || '').trim(),
 
   // Letters (the sign-in code; later — important notifications): Resend (resend.com). RESEND_API_KEY in Railway;
   // MAIL_FROM — the sender on the domain confirmed in Resend

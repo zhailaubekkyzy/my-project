@@ -6,16 +6,16 @@
 
 ## Цифры
 
-- **Миграций:** 40 (`001_initial_schema` … `040_paid_offers`, папка `server/db/migrations/`).
-- **Таблиц:** 68 (с 27 нояб. +7 таблиц оплат, миграция 039). В спецификации написано 62: `businesses_new` в миграции 030 — временное имя, оно переименовано в `businesses`.
+- **Миграций:** 41 (`001_initial_schema` … `041_live_landing`, папка `server/db/migrations/`).
+- **Таблиц:** 70 (с 27 нояб. +7 таблиц оплат, миграция 039; с 30 нояб. +2 живого лендинга, миграция 041). В спецификации написано 62: `businesses_new` в миграции 030 — временное имя, оно переименовано в `businesses`.
 
-## Таблицы (68)
+## Таблицы (70)
 
 | Группа | Таблицы |
 |---|---|
 | Люди и вход | `users`, `auth_identities`, `email_codes`, `push_subscriptions`, `email_notifications`, `media` |
 | Бизнес и Мозг | `businesses`, `business_members`, `products`, `brain_materials`, `brain_chunks`, `consultant_materials`, `seller_answers`, `seller_notes`, `niches` |
-| AI-продавцы (в коде SI-продавцы, `projects`) | `projects`, `project_slug_aliases`, `tracked_links`, `link_visits`, `card_views`, `reviews` |
+| AI-продавцы (в коде SI-продавцы, `projects`) | `projects`, `project_slug_aliases`, `tracked_links`, `link_visits`, `card_views`, `reviews`, `landing_pages`, `landing_progress` |
 | Клиенты и переписка | `clients`, `conversations`, `client_events`, `direct_inquiries`, `payment_receipts`, `voice_messages`, `broadcasts`, `broadcast_recipients`, `meetings`, `calendar_hosts`, `calendar_settings` |
 | Шаблоны | `ready_funnels`, `funnel_purchases` |
 | Бадди и уведомления | `notifications`, `buddy_reminders`, `scheduler_jobs` |
@@ -23,6 +23,13 @@
 | Оплаты (Whop, шаг 0, пока пустые) | `payment_accounts`, `payment_orders`, `payment_charges`, `payment_shares`, `payment_payouts`, `payment_reserves`, `payment_events` |
 | Поддержка | `staff`, `feedback`, `error_log`, `admin_actions` |
 | Старые (первая версия) | `funnel_templates`, `funnel_subscriptions`, `project_members`, `platform_subscriptions` |
+
+## Живой лендинг (30 нояб.)
+
+ТЗ — `docs/LIVE-LANDING.md`. Сделан шаг 1 из 5 (раздел 16): миграция 041, гость без входа (`POST /api/landing/guest`),
+перенос гостевых переписок при входе (все три входа принимают `guestToken`), уборка гостей «будильником»
+(`guest-cleanup`). Страницы для клиента, ответов ИИ и редактора в Офисе ещё нет. События аналитики лендинга не
+отправляются — ждут утверждения названий владелицей (ТЗ, раздел 14).
 
 ## Флаги «сначала одному человеку» (`FEATURES` в Railway)
 
