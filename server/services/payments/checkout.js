@@ -76,14 +76,22 @@ function priceLabel(minor, recurring) {
   return `$${usd}${recurring ? ' / мес' : ''}`;
 }
 
-// «Продукт» у Whop — один на товар, создаётся при первой оплате и запоминается в его строке
+// «Продукт» у Whop — один на товар, создаётся при первой оплате и запоминается в его строке вместе с режимом
+// («sandbox:prod_…»): у песочницы и боевого Whop нет общих продуктов, после перехода создаётся новый.
+// Продавец сменил подаккаунт — тоже новый (продукт живёт на подаккаунте).
+function storedProduct(value, env, accountId) {
+  const [mode, account, id] = String(value || '').split(':');
+  return mode === env && account === accountId && id ? id : null;
+}
+
 async function ensureProduct(adapter, accountId, { table, id, productId, title }) {
-  if (productId) return productId;
   if (!PRODUCT_TABLES.has(table)) throw new Error(`checkout: unknown product table ${table}`);
+  const env = adapter.settings().env;
+  const existing = storedProduct(productId, env, accountId);
+  if (existing) return existing;
   const created = await adapter.createProduct({ accountId, title, metadata: { smartflow_table: table, smartflow_id: id } });
-  await db.run(`UPDATE ${table} SET whop_product_id = ? WHERE id = ? AND whop_product_id IS NULL`, [created, id]);
-  const row = await db.get(`SELECT whop_product_id FROM ${table} WHERE id = ?`, [id]);
-  return (row && row.whop_product_id) || created;
+  await db.run(`UPDATE ${table} SET whop_product_id = ? WHERE id = ?`, [`${env}:${accountId}:${created}`, id]);
+  return created;
 }
 
 /**
@@ -139,6 +147,20 @@ function toDate(value) {
   return Number.isNaN(d.getTime()) ? null : d;
 }
 
+/**
+ * Отменить подписку: продлений больше не будет, доступ остаётся до конца оплаченного месяца.
+ * Только сам покупатель и только своего заказа.
+ */
+async function cancelSubscription(orderId, buyerId) {
+  const order = orderId ? await db.get('SELECT * FROM payment_orders WHERE id = ?', [orderId]) : null;
+  if (!order || order.buyer_user_id !== buyerId || !Number(order.recurring)) throw new CheckoutError('Подписка не найдена', 404, 'NOT_FOUND');
+  if (order.status === 'canceled') return order;
+  if (!order.provider_membership_id) throw new CheckoutError('Подписка ещё не оплачена', 400, 'NOT_PAID');
+  await provider().cancelMembership(order.provider_membership_id, { atPeriodEnd: true, reason: 'SmartFlow: the buyer canceled' });
+  await db.run(`UPDATE payment_orders SET status = 'canceled', updated_at = ? WHERE id = ?`, [sqlTime(), order.id]);
+  return db.get('SELECT * FROM payment_orders WHERE id = ?', [order.id]);
+}
+
 /** До какого времени открыт доступ после оплаты (null — навсегда) */
 function accessUntil(order, paidAt = new Date()) {
   if (Number(order.recurring)) return new Date(paidAt.getTime() + (MONTH_DAYS + GRACE_DAYS) * 86400000);
@@ -148,5 +170,5 @@ function accessUntil(order, paidAt = new Date()) {
 
 module.exports = {
   CheckoutError, FLAG, CURRENCY, MONTH_DAYS, GRACE_DAYS,
-  registerSubject, subject, sellerAccount, canSell, parsePrice, priceLabel, start, accessUntil, sqlTime, toDate
+  registerSubject, subject, sellerAccount, canSell, parsePrice, priceLabel, start, accessUntil, sqlTime, toDate, cancelSubscription, storedProduct
 };
