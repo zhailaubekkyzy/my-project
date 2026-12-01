@@ -48,8 +48,10 @@ async function findOrder(data) {
   return null;
 }
 
+// null — удержаний не видно вовсе (пустой список: узнать нельзя); 0 — удержания видны, а комиссии SmartFlow среди них нет
 function applicationFeeMinor(fees) {
-  const line = (fees || []).find(f => String(f.origin || '') === 'application_fee');
+  if (!Array.isArray(fees) || !fees.length) return null;
+  const line = fees.find(f => String(f.origin || '') === 'application_fee');
   return line ? (moneyToMinor(line.amount) ?? moneyToMinor(line.settlement_amount) ?? 0) : 0;
 }
 
@@ -71,6 +73,9 @@ async function onPaymentSucceeded(event) {
   // Удержания — до записи списания: если Whop не ответил, событие придёт снова и мы попробуем ещё раз
   const fee = applicationFeeMinor(await adapter.paymentFees(data.id));
   const renewal = RENEWAL.has(String(data.billing_reason || '')) || (order.status !== 'pending' && Number(order.recurring) === 1);
+  // Ожидаемая комиссия — от цены в заказе (налог, который Whop может добавить сверху, комиссию не меняет)
+  const expected = feeOf(Number(order.amount_minor), Number(order.platform_fee_bps) || 0);
+  const platformShare = fee === null ? expected : fee;
   const paidAt = toDate(data.paid_at) || new Date();
   const now = checkout.sqlTime();
   const chargeId = `chg_${crypto.randomBytes(12).toString('hex')}`;
@@ -81,7 +86,7 @@ async function onPaymentSucceeded(event) {
   );
   if (!inserted.changes) return;
   // Доли: продавцу — всё, кроме комиссии (Whop платит ему напрямую), SmartFlow — удержанная комиссия
-  for (const [role, recipient, value] of [['seller', order.seller_user_id, amount - fee], ['platform', null, fee]]) {
+  for (const [role, recipient, value] of [['seller', order.seller_user_id, amount - platformShare], ['platform', null, platformShare]]) {
     await db.run(
       `INSERT INTO payment_shares (id, charge_id, order_id, role, recipient_user_id, amount_minor, currency, status, created_at, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, 'paid', ?, ?)`,
@@ -94,8 +99,7 @@ async function onPaymentSucceeded(event) {
     `UPDATE payment_orders SET status = 'paid', paid_at = COALESCE(paid_at, ?), access_until = ?, provider_membership_id = ?, updated_at = ? WHERE id = ?`,
     [checkout.sqlTime(paidAt), until ? checkout.sqlTime(until) : null, membership, now, order.id]
   );
-  const expected = feeOf(amount, Number(order.platform_fee_bps) || 0);
-  if (renewal && fee < expected) {
+  if (renewal && fee !== null && fee < expected) {
     console.warn(`[SmartFlow Payments] renewal without the SmartFlow fee: order=${order.id} payment=${data.id} fee=${fee} expected=${expected}`);
   }
   const impl = checkout.subject(order.subject_type);
@@ -173,10 +177,10 @@ async function onDispute(event) {
  */
 async function renewalsWithoutFee() {
   const rows = await db.all(
-    `SELECT c.amount_minor, c.application_fee_minor, o.platform_fee_bps FROM payment_charges c JOIN payment_orders o ON o.id = c.order_id
-     WHERE c.billing_reason IN ('subscription_cycle', 'subscription') AND o.kind <> 'fee_test'`
+    `SELECT c.application_fee_minor, o.amount_minor, o.platform_fee_bps FROM payment_charges c JOIN payment_orders o ON o.id = c.order_id
+     WHERE c.billing_reason IN ('subscription_cycle', 'subscription') AND o.kind <> 'fee_test' AND c.application_fee_minor IS NOT NULL`
   );
-  return rows.filter(r => Number(r.application_fee_minor || 0) < feeOf(Number(r.amount_minor), Number(r.platform_fee_bps) || 0)).length;
+  return rows.filter(r => Number(r.application_fee_minor) < feeOf(Number(r.amount_minor), Number(r.platform_fee_bps) || 0)).length;
 }
 
 function register(payments) {

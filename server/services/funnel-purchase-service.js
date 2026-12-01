@@ -113,6 +113,7 @@ async function toPurchase(row, view = 'expert') {
     confirmedAt: row.confirmed_at || null,
     // Оплачено через SmartFlow (Whop): подписка продлевается сама, «Я оплатил(а)» не нужно
     online: Boolean(row.payment_order_id),
+    paymentOrderId: view === 'expert' ? (row.payment_order_id || null) : undefined,
     createdAt: row.created_at
   };
   if (view === 'expert') {

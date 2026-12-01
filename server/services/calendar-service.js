@@ -85,8 +85,9 @@ async function settingsOf(businessId) {
     };
   }
   // Not set yet: the owner's time zone from the phone (Almaty by default)
-  const owner = await db.get('SELECT u.tz_offset_minutes FROM businesses b JOIN users u ON u.id = b.owner_id WHERE b.id = ?', [businessId]);
-  return { tzOffset: cleanOffset(owner && owner.tz_offset_minutes) ?? 300, durationMinutes: 30, clientCanCancel: true, clientCanReschedule: true, hoursBefore: 3 };
+  const owner = await db.get('SELECT u.tz_name, u.tz_offset_minutes FROM businesses b JOIN users u ON u.id = b.owner_id WHERE b.id = ?', [businessId]);
+  const tz = require('./tz-service');
+  return { tzOffset: tz.userOffset(owner) ?? tz.defaultOffset(), durationMinutes: 30, clientCanCancel: true, clientCanReschedule: true, hoursBefore: 3 };
 }
 
 async function saveSettings(businessId, input = {}) {
@@ -234,8 +235,7 @@ function clientMay(kind, meeting, settings, now = new Date()) {
 
 async function clientTzOf(client, fallback) {
   if (!String(client.external_client_id || '').startsWith('usr_')) return fallback;
-  const user = await db.get('SELECT tz_offset_minutes FROM users WHERE id = ?', [client.external_client_id]);
-  return cleanOffset(user && user.tz_offset_minutes) ?? fallback;
+  return require('./tz-service').offsetForUserId(client.external_client_id, new Date(), fallback);
 }
 
 async function peopleToTell(client, hostUserId) {
@@ -299,7 +299,7 @@ async function book(chatService, project, client, atIso, { tzOffset = null, repl
   else await chatService.clientEvent(project, client, 'meeting_moved', { type: 'client' });
 
   for (const userId of await peopleToTell(client, host.userId)) {
-    const tz = cleanOffset((await db.get('SELECT tz_offset_minutes FROM users WHERE id = ?', [userId]) || {}).tz_offset_minutes) ?? settings.tzOffset;
+    const tz = await require('./tz-service').offsetForUserId(userId, at, settings.tzOffset);
     await telegramBot.notifyUser(
       userId,
       `📅 ${replaceMeeting ? 'Встреча перенесена' : 'Новая запись'}: ${client.name || 'Клиент'} — ${whenLabel(at, tz)}${userId !== host.userId ? ` (ведёт ${host.name})` : ''}.\nSI-продавец: «${project.name}».`,
@@ -398,7 +398,7 @@ async function runMeetingReminders(now = new Date()) {
     const settings = await settingsOf(m.business_id);
     const link = m.zoom_url ? `\nСсылка: ${m.zoom_url}` : '';
     if (String(m.external_client_id || '').startsWith('usr_')) {
-      const tz = cleanOffset((await db.get('SELECT tz_offset_minutes FROM users WHERE id = ?', [m.external_client_id]) || {}).tz_offset_minutes) ?? settings.tzOffset;
+      const tz = await require('./tz-service').offsetForUserId(m.external_client_id, toDate(m.starts_at), settings.tzOffset);
       await telegramBot.notifyUser(m.external_client_id, {
         ru: `⏰ Через час встреча с «${m.project_name || 'экспертом'}»: ${whenLabel(m.starts_at, tz)}.${link}`,
         en: `⏰ In an hour: a meeting with «${m.project_name || 'the expert'}», ${whenLabel(m.starts_at, tz, 'en')}.${link.replace('Ссылка:', 'Link:')}`

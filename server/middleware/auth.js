@@ -44,6 +44,7 @@ function requireAuth(req, res, next) {
   }
 
   req.user = decoded;
+  require('../services/tz-service').rememberFromRequest(req);
   next();
 }
 

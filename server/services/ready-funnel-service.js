@@ -95,7 +95,8 @@ function toFunnel(row, view = 'public') {
     result: row.result || '',
     priceType: row.price_type,
     priceTypeLabel: PRICE_TYPE_LABELS[row.price_type] || '',
-    priceLabel: row.price_label || '',
+    // Цена через SmartFlow (в долларах) — подпись из неё, а не слова автора (там могли остаться тенге)
+    priceLabel: row.price_minor && row.price_type === 'monthly' ? require('./payments/checkout').priceLabel(Number(row.price_minor), true) : (row.price_label || ''),
     steps: publicSteps(snapshot),
     scenarioCount: (snapshot.scenarios || []).length,
     // What the expert will fill in after buying: only the pieces' names (the questions come after buying)
