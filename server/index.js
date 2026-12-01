@@ -118,6 +118,8 @@ app.get('/api/health', async (req, res) => {
       push: { configured: require('./services/push-service').isConfigured() },
       // true = the «Войти через Google» button is shown (GOOGLE_CLIENT_ID)
       google: { configured: Boolean(config.googleClientId) },
+      // Telegram выключен по решению владелицы 1 дек.; включить — TELEGRAM_ENABLED=1 (и флаг в index.html)
+      telegram: { enabled: config.telegramEnabled },
       // Payments through the platform (Whop, sandbox first): env = sandbox / production / null (payments off);
       // only "set / not set" for the key and the webhook secret — never the values
       payments: require('./services/payments').status(),

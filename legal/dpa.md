@@ -1,12 +1,12 @@
 ---
 title: Smartflow Data Processing Addendum
-version: v1.1
-date: 2026-11-27
+version: v1.2
+date: 2026-12-01
 ---
 
 # Smartflow Data Processing Addendum
 
-**Version v1.1 · November 27, 2026**
+**Version v1.2 · December 1, 2026**
 
 ## 1. Parties and scope
 
@@ -20,7 +20,7 @@ This Addendum is part of the Terms of Service between [Smartflow, Inc.] ("Proces
 | Duration | While the Customer's account is active, plus the deletion period in section 8 |
 | Nature and purpose | Storing, analyzing and answering client messages with AI; booking meetings; showing funnel statuses and analytics |
 | Data subjects | The Customer's clients and prospects; the Customer's team members |
-| Personal data | Name, Telegram ID and username, phone, email, messages and voice messages, meeting times, funnel status, usage data |
+| Personal data | Name and username, phone, email, messages and voice messages, meeting times, funnel status, usage data |
 | Special categories | None intended. The Customer must not collect them through Smart consultants without a legal basis |
 
 ## 3. Processor duties
@@ -41,7 +41,7 @@ The Customer has a legal basis for the client data it collects and gives clients
 
 ## 5. Subprocessors
 
-The Customer authorizes Smartflow to use the subprocessors listed in section 5 of the Privacy Policy: Supabase, Railway, OpenAI, PostHog, Amplitude, Resend, [SMS provider], Telegram, Google and Whop. Smartflow binds each one to data protection terms no weaker than this Addendum and stays responsible for them. We will announce a new subprocessor at least 14 days in advance. The Customer may object on reasonable grounds and may close its account if we cannot resolve the objection.
+The Customer authorizes Smartflow to use the subprocessors listed in section 5 of the Privacy Policy: Supabase, Railway, OpenAI, PostHog, Amplitude, Resend, [SMS provider], browser push services (Apple, Google, Mozilla), Google and Whop. Smartflow binds each one to data protection terms no weaker than this Addendum and stays responsible for them. We will announce a new subprocessor at least 14 days in advance. The Customer may object on reasonable grounds and may close its account if we cannot resolve the objection.
 
 ## 6. Security
 

@@ -832,7 +832,25 @@ function renderScreenError(code) {
 
 SF.actions.openSupport = () => SF.openIn('chats', 'chat', { slug: 'assistant' });
 
+// Telegram выключен (index.html: window.SF_TELEGRAM_ENABLED = false): приложение работает как сайт
+SF.telegram = () => Boolean(window.SF_TELEGRAM_ENABLED);
+
 function renderSessionExpired() {
+  // Вне Telegram (сайт, приложение на экране): сессия по почте или Google закончилась — снова экран входа
+  if (!SF.inTelegram()) {
+    return `
+    <div class="fixed inset-0 z-50 bg-ink/40 backdrop-blur-md flex items-center justify-center p-4">
+      <div class="w-full max-w-md bg-card border border-line rounded-3xl p-6 shadow-2xl text-center space-y-4">
+        <img src="${SF.MASCOTS.assistant}" alt="" class="w-20 h-20 mx-auto" />
+        <div>
+          <h3 class="text-lg font-bold text-ink">Сессия завершена</h3>
+          <p class="text-xs text-muted mt-1">Все ваши данные сохранены на сервере SmartFlow. Войдите снова, чтобы продолжить.</p>
+        </div>
+        <button onclick="window.funnelStore.setNeedLogin()" class="w-full py-3 rounded-2xl btn-3d-tiffany text-sm font-bold">Войти снова</button>
+      </div>
+    </div>
+  `;
+  }
   return `
     <div class="fixed inset-0 z-50 bg-ink/40 backdrop-blur-md flex items-center justify-center p-4">
       <div class="w-full max-w-md bg-card border border-line rounded-3xl p-6 shadow-2xl text-center space-y-4">

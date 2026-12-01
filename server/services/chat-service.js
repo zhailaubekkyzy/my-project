@@ -64,7 +64,7 @@ async function findOrCreateLead(project, { clientId, name, username, avatarUrl, 
   await db.run(
     `INSERT INTO clients (id, project_id, business_id, external_client_id, name, username, avatar_url, status, funnel_step, deal_value, tags, last_message, is_demo)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'new', 'step-1', 0, '[]', ?, 0)`,
-    [leadId, project.id, businessId, clientId || `anon_${Date.now()}`, name || 'Клиент Telegram', username || null, avatarUrl || null, lastMessage || null]
+    [leadId, project.id, businessId, clientId || `anon_${Date.now()}`, name || 'Клиент', username || null, avatarUrl || null, lastMessage || null]
   );
   return db.get('SELECT * FROM clients WHERE id = ?', [leadId]);
 }
@@ -72,7 +72,7 @@ async function findOrCreateLead(project, { clientId, name, username, avatarUrl, 
 // The signed-in person as a client of this consultant (external id = their SmartFlow user id)
 // How the client came: 'card' (the Marketplace card or its link), 'link' (the chat link), 'source'
 // (a link with a source label — set by partner-service). Kept on the client from the first visit.
-const ENTRIES = ['card', 'link'];
+const ENTRIES = ['card', 'link', 'landing'];
 
 async function leadForUser(project, userId, { create = true, entry = null } = {}) {
   const existing = await db.get(
@@ -85,7 +85,7 @@ async function leadForUser(project, userId, { create = true, entry = null } = {}
   const ownTest = userId === project.owner_id;
   const lead = await findOrCreateLead(project, {
     clientId: userId,
-    name: ownTest ? 'Вы (проверка)' : (user ? displayNameOf(user) : 'Клиент Telegram'),
+    name: ownTest ? 'Вы (проверка)' : (user ? displayNameOf(user) : 'Клиент'),
     username: user ? user.username : null,
     avatarUrl: user ? (mediaUrl(user.photo_media_id) || user.avatar_url) : null
   });
@@ -129,6 +129,10 @@ function toMessage(row) {
     voiceId: row.voice_id || null,
     voiceSeconds: row.voice_seconds ? Number(row.voice_seconds) : null,
     isBroadcast: Boolean(row.is_broadcast),
+    // Сообщение со страницы живого лендинга: к какому блоку и что это было (question | window)
+    landingBlock: row.landing_block || null,
+    landingKind: row.landing_kind || null,
+    landingWindow: row.landing_window || null,
     createdAt: row.created_at
   };
 }
@@ -174,13 +178,16 @@ async function history(projectId, clientId) {
 /**
  * author: { type: 'si' | 'client' | 'owner' | 'assistant', userId? } (userId for owner / assistant)
  */
-async function saveMessage(client, author, text, voice = null, { broadcast = false } = {}) {
+// landing: { block, kind: 'question' | 'window', window } — сообщение со страницы живого лендинга
+async function saveMessage(client, author, text, voice = null, { broadcast = false, landing = null } = {}) {
   const id = newMessageId();
   await db.run(
-    `INSERT INTO conversations (id, project_id, client_id, business_id, sender, author_type, author_user_id, text, is_voice, voice_id, voice_seconds, is_broadcast)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO conversations (id, project_id, client_id, business_id, sender, author_type, author_user_id, text, is_voice, voice_id, voice_seconds, is_broadcast,
+       landing_block, landing_kind, landing_window)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [id, client.project_id, client.id, client.business_id || null, SENDER_OF[author.type], author.type, author.userId || null, text,
-      voice ? 1 : 0, voice ? voice.id : null, voice ? voice.seconds : null, broadcast ? 1 : 0]
+      voice ? 1 : 0, voice ? voice.id : null, voice ? voice.seconds : null, broadcast ? 1 : 0,
+      landing ? landing.block || null : null, landing ? landing.kind || null : null, landing ? landing.window || null : null]
   );
   await db.run(
     'UPDATE clients SET last_message = ?, last_activity = CURRENT_TIMESTAMP WHERE id = ?',
@@ -391,7 +398,8 @@ const ASKS_MEETING = /(запис|встреч|созвон|консультац
 async function chatTools(project, lead, messages) {
   if (!lead) return { contact: false, receipt: false, booking: false };
   const recent = messages.filter(m => m.sender !== 'client').slice(-RECENT_OTHER).map(m => m.text || '');
-  const contact = !lead.contact_consent_at && recent.some(t => ASKS_CONTACT.test(t));
+  // «Поделиться контактом» — кнопка Telegram: без Telegram её нет
+  const contact = require('../config').telegramEnabled && !lead.contact_consent_at && recent.some(t => ASKS_CONTACT.test(t));
   let receipt = false;
   if (project.payment_url && lead.funnel_status !== 'bought') {
     receipt = recent.some(t => ASKS_RECEIPT.test(t)) || await funnelService.hasEvent(lead.id, 'buy_clicked');
@@ -527,7 +535,7 @@ async function createHumanRequest(project, lead, { reason, leadName, leadUsernam
   await db.run(
     `INSERT INTO direct_inquiries (id, project_id, client_id, business_id, lead_name, lead_username, reason, urgency, status, is_demo)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'urgent', 'waiting', 0)`,
-    [inquiryId, project.id, lead.id, lead.business_id || null, leadName || lead.name || 'Клиент Telegram', leadUsername || lead.username || null, text]
+    [inquiryId, project.id, lead.id, lead.business_id || null, leadName || lead.name || 'Клиент', leadUsername || lead.username || null, text]
   );
   if (pauseSi && !isSiPaused(lead)) await setResponsible(lead, { type: 'human', userId: project.owner_id });
   await funnelService.recordEvent(lead, 'handed_to_human', CLIENT);
@@ -596,6 +604,12 @@ module.exports = {
   LIMIT_TEXT,
   DAILY_LIMIT_TEXT,
   DAILY_SI_REPLIES_PER_PERSON,
+  DEFAULT_CLIENT_LIMIT,
+  MAX_CLIENT_LIMIT,
+  siRepliesToday,
+  askExpert,
+  // Журнал воронки по сообщению клиента (оффер, возражение, шаг) — как в чате; для живого лендинга
+  analyzeAndApply: async (project, lead, past, text) => applyAnalysis(project, lead, await analyze(project, lead, past, text), text),
   findOrCreateLead,
   leadForUser,
   activeProjectBySlug,

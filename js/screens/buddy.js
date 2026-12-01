@@ -268,7 +268,7 @@
     } catch (err) {
       voice = null;
       SF.showToast(err && err.name === 'NotAllowedError'
-        ? 'Разрешите доступ к микрофону для Telegram в настройках телефона'
+        ? 'Разрешите доступ к микрофону для этого приложения в настройках телефона или браузера'
         : 'Не получилось включить микрофон');
     }
   };
@@ -322,7 +322,7 @@
     return `
       <div class="h-full flex flex-col gap-2.5">
       ${state.auth.status === 'offline' ? `
-        <div class="p-3 rounded-2xl bg-sunken border border-line text-xs text-muted flex-shrink-0">Нет связи с сервером. Откройте приложение в Telegram или проверьте интернет.</div>` : ''}
+        <div class="p-3 rounded-2xl bg-sunken border border-line text-xs text-muted flex-shrink-0">Нет связи с сервером. Проверьте интернет и попробуйте ещё раз.</div>` : ''}
 
       ${signedIn ? calendarStrip(route, state) : ''}
 

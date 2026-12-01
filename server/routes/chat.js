@@ -371,6 +371,10 @@ router.get('/:slug/receipts', async (req, res, next) => {
  */
 router.post('/:slug/contact', async (req, res, next) => {
   try {
+    // «Поделиться контактом» подписывает Telegram: без него — недоступно
+    if (!require('../config').telegramEnabled) {
+      return res.status(403).json({ error: 'forbidden', code: 'TELEGRAM_DISABLED', message: 'Поделиться контактом сейчас нельзя' });
+    }
     const project = await loadConsultant(req, res);
     if (!project) return;
     const lead = await chatService.leadForUser(project, req.user.userId);

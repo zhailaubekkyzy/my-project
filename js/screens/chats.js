@@ -300,8 +300,8 @@
     } catch (err) {
       close();
       showToast(kind === 'video'
-        ? 'Нет доступа к камере. Разрешите камеру и микрофон для Telegram в настройках телефона.'
-        : 'Нет доступа к микрофону. Разрешите микрофон для Telegram в настройках телефона.');
+        ? 'Нет доступа к камере. Разрешите камеру и микрофон для этого приложения в настройках телефона или браузера.'
+        : 'Нет доступа к микрофону. Разрешите микрофон для этого приложения в настройках телефона или браузера.');
       return;
     }
     overlay.querySelector('[data-rec-cancel]').onclick = () => { if (personRec) personRec.controller.cancel(); close(); };
@@ -315,7 +315,7 @@
 
   function renderPerson(state, userId) {
     if (!SF.data.signedIn()) {
-      return SF.emptyState('assistant', 'Откройте приложение в Telegram', 'Переписка доступна после входа через Telegram.');
+      return SF.emptyState('assistant', 'Войдите в SmartFlow', 'Переписка доступна после входа.');
     }
     if (SF.data.isMissing(state, `person:${userId}`)) return SF.emptyState('assistant', 'Человек не найден', 'Возможно, ссылка устарела.');
     const data = state.remote.personThreads[userId];
@@ -379,7 +379,7 @@
 
   SF.actions.openPerson = (userId) => {
     if (!SF.data.signedIn()) {
-      showToast('Откройте приложение в Telegram, чтобы писать людям');
+      showToast('Войдите в SmartFlow, чтобы писать людям');
       return;
     }
     if (userId === store().data.me.id) {
@@ -630,7 +630,7 @@
 
   function renderChat(state, slug) {
     if (!SF.data.signedIn()) {
-      return SF.emptyState('assistant', 'Откройте приложение в Telegram', 'Переписка с SI-продавцом доступна после входа через Telegram.');
+      return SF.emptyState('assistant', 'Войдите в SmartFlow', 'Переписка с SI-продавцом доступна после входа.');
     }
     const consultant = state.remote.cards[slug];
     const thread = state.remote.messages[slug];
@@ -694,7 +694,7 @@
   }
 
   // ---------------- SI-assistant: complaints and suggestions ----------------
-  const ACK_TEXT = 'Спасибо, записал! Передам команде SmartFlow. Ответ придёт сюда и в Telegram.';
+  const ACK_TEXT = 'Спасибо, записал! Передам команде SmartFlow. Ответ придёт сюда.';
 
   // Messages of the support chat: the greeting, then my messages from the server with the team's
   // answers; messages that did not reach the server stay on this phone (state.chats.assistant).
@@ -737,7 +737,7 @@
         <input type="text" name="text" data-keep="assistant-input" maxlength="2000" autocomplete="off" placeholder="Жалоба, предложение или вопрос..." class="flex-1 bg-card border border-line-2 rounded-xl px-3 py-2.5 text-xs text-ink placeholder-faint focus:outline-none focus:border-[#81D8D0]" />
         <button type="submit" class="p-2.5 rounded-xl btn-3d-tiffany flex items-center justify-center" aria-label="Отправить"><i data-lucide="send" class="w-4 h-4"></i></button>
       </form>
-      ${state.me.supportCode ? `<div class="text-[10px] text-faint text-center">Ваш номер в поддержке: ${SF.esc(state.me.supportCode)}. К сообщению автоматически прикладываются модель телефона, версия Telegram и коды последних ошибок — без ваших переписок.</div>` : ''}
+      ${state.me.supportCode ? `<div class="text-[10px] text-faint text-center">Ваш номер в поддержке: ${SF.esc(state.me.supportCode)}. К сообщению автоматически прикладываются модель телефона и коды последних ошибок — без ваших переписок.</div>` : ''}
     `;
   }
 
@@ -787,7 +787,7 @@
       SF.data.myChats();
       if (res.limitReached) showToast('SI ответил на всё, что мог. Нажмите «Связаться с человеком»');
     } catch (err) {
-      showToast(err.status === 401 ? 'Войдите заново через Telegram' : SF.withErrorCode('Не отправилось. Проверьте интернет и попробуйте ещё раз', err));
+      showToast(err.status === 401 ? 'Войдите заново' : SF.withErrorCode('Не отправилось. Проверьте интернет и попробуйте ещё раз', err));
     } finally {
       sending = false;
       SF.scrollToBottom('chat-scroll');
@@ -800,7 +800,7 @@
       await api().requestHuman(slug, 'Клиент нажал «Связаться с человеком»');
       SF.data.invalidate(`messages:${slug}`);
       SF.data.chatMessages(slug);
-      showToast('Эксперт получил ваш запрос в Telegram и ответит здесь');
+      showToast('Эксперт получил ваш запрос и ответит здесь');
     } catch (err) {
       showToast(SF.withErrorCode('Не получилось отправить запрос. Попробуйте ещё раз', err));
     }
@@ -1025,7 +1025,7 @@
     } catch (err) {
       voice = null;
       showToast(err && err.name === 'NotAllowedError'
-        ? 'Разрешите доступ к микрофону для Telegram в настройках телефона'
+        ? 'Разрешите доступ к микрофону для этого приложения в настройках телефона или браузера'
         : 'Не получилось включить микрофон');
     }
   };
@@ -1097,7 +1097,7 @@
         error = err;
       }
     } else {
-      error = new Error('Откройте приложение в Telegram');
+      error = new Error('Войдите в SmartFlow');
     }
     if (error) {
       s.addAssistantMessage('me', text, { unsent: true });
