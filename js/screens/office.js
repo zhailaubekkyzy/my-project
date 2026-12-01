@@ -111,7 +111,7 @@
 
   function needServer() {
     if (SF.data.signedIn()) return false;
-    showToast('Нет связи с сервером. Откройте приложение в Telegram');
+    showToast('Нет связи с сервером. Проверьте интернет');
     return true;
   }
 
@@ -348,7 +348,7 @@
             </span>
             <i data-lucide="chevron-right" class="w-4 h-4 text-faint"></i>
           </button>`).join('')}
-        ${!list.length ? `<div class="text-xs text-muted px-1">${SF.data.signedIn() ? 'Пока нет SI-продавцов — создайте первого.' : 'Откройте приложение в Telegram, чтобы увидеть своих SI-продавцов.'}</div>` : ''}
+        ${!list.length ? `<div class="text-xs text-muted px-1">${SF.data.signedIn() ? 'Пока нет SI-продавцов — создайте первого.' : 'Войдите в SmartFlow, чтобы увидеть своих SI-продавцов.'}</div>` : ''}
       </div>
     `;
   }
@@ -724,7 +724,7 @@
         </div>
         ${brainUploadButtons()}
       </div>
-      ${!materials ? `<div class="text-xs text-muted px-1">${SF.data.signedIn() ? 'Загружаю…' : 'Откройте приложение в Telegram, чтобы увидеть свои материалы.'}</div>` : ''}
+      ${!materials ? `<div class="text-xs text-muted px-1">${SF.data.signedIn() ? 'Загружаю…' : 'Войдите в SmartFlow, чтобы увидеть свои материалы.'}</div>` : ''}
       ${materials && !materials.length ? SF.emptyState('consultant', 'Материалов пока нет', 'Начните с самого частого: что входит в ваш продукт, сколько стоит, кому подходит. Можно просто вставить текст.') : ''}
       ${(materials || []).map(m => renderMaterial(m, consultants)).join('')}
     `;
@@ -827,7 +827,7 @@
           </button>
           ${i.si_paused && i.status !== 'waiting' ? resumeSiButton(i.consultant.id, i.client_id) : ''}
           ${i.consultant.assisting ? '' : `<button onclick="SF.actions.noteFromInquiry('${SF.js(i.consultant.id)}', ${SF.esc(JSON.stringify(i.reason || ''))})" class="w-full py-1.5 rounded-xl btn-3d-dark text-[11px] flex items-center justify-center gap-1.5"><i data-lucide="puzzle" class="w-3.5 h-3.5"></i>Научить SI отвечать на это</button>`}
-        </div>`).join('') : SF.emptyState('buddy', 'Пока никто не написал', 'Когда клиент нажмёт «Связаться с человеком», обращение появится здесь, а бот пришлёт вам сообщение в Telegram.')}
+        </div>`).join('') : SF.emptyState('buddy', 'Пока никто не написал', 'Когда клиент нажмёт «Связаться с человеком», обращение появится здесь, и мы сразу сообщим вам у Бадди.')}
     `;
   }
 
@@ -1135,7 +1135,7 @@
         ${inp('check', 'Средний чек', { max: 80, placeholder: 'Например: 30 000–60 000 ₸' })}
         <div class="font-semibold text-ink-2">Какие клиенты приходят</div>
         ${choice('audience', TPL_AUDIENCE)}
-        ${inp('sources', 'Откуда приходят', { max: 300, placeholder: 'Например: Instagram, реклама в Telegram, сарафанное радио' })}`;
+        ${inp('sources', 'Откуда приходят', { max: 300, placeholder: 'Например: Instagram, реклама в соцсетях, сарафанное радио' })}`;
     } else if (part === 2) {
       body = `
         <div class="font-semibold text-ink-2">Цель SI-продавца</div>
@@ -2631,7 +2631,7 @@
       await api().addAssistant(code, bid);
       SF.data.invalidate('business');
       await SF.data.business(bid);
-      showToast('Помощник добавлен. Бот сообщит ему об этом в Telegram');
+      showToast('Помощник добавлен. Мы сообщим ему об этом');
     } catch (err) {
       showToast(SF.withErrorCode(err.message || 'Не удалось пригласить', err));
     }

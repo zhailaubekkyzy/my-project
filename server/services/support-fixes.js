@@ -80,14 +80,14 @@ const FIXES = {
   },
 
   reset_name: {
-    title: 'Вернуть имя из Telegram',
-    help: 'Имя в приложении сломалось или человек не может его поправить. Имя, выбранное в приложении, стирается — снова показывается имя из Telegram.',
+    title: 'Вернуть исходное имя',
+    help: 'Имя в приложении сломалось или человек не может его поправить. Имя, выбранное в приложении, стирается — снова показывается имя из входа (почта, Google).',
     async plan(user) {
       const profile = parseJson(user.profile, {}) || {};
       const custom = (profile.displayName || '').trim();
       return {
         count: custom ? 1 : 0,
-        changes: [{ label: 'Имя в приложении', before: custom || `(уже имя из Telegram: ${user.display_name})`, after: user.display_name }]
+        changes: [{ label: 'Имя в приложении', before: custom || `(уже исходное имя: ${user.display_name})`, after: user.display_name }]
       };
     },
     async apply(user) {
@@ -99,11 +99,11 @@ const FIXES = {
 
   remove_photo: {
     title: 'Удалить своё фото человека',
-    help: 'Фото не грузится, сломано или неприемлемо. Вместо него будет фото из Telegram.',
+    help: 'Фото не грузится, сломано или неприемлемо. Вместо него будет фото из входа (Google), если оно есть.',
     async plan(user) {
       return {
         count: user.photo_media_id ? 1 : 0,
-        changes: [{ label: 'Фото профиля', before: user.photo_media_id ? 'загруженное фото' : '(своего фото нет)', after: user.avatar_url ? 'фото из Telegram' : 'без фото' }]
+        changes: [{ label: 'Фото профиля', before: user.photo_media_id ? 'загруженное фото' : '(своего фото нет)', after: user.avatar_url ? 'фото из входа' : 'без фото' }]
       };
     },
     async apply(user) {

@@ -46,6 +46,11 @@ const config = {
   features: listOf(process.env.FEATURES),
   betaUsers: listOf(process.env.BETA_USERS),
 
+  // Telegram выключен (решение владелицы 1 дек.: SmartFlow отделяется от Telegram). Код весь на месте: включить —
+  // TELEGRAM_ENABLED=1 в Railway и window.SF_TELEGRAM_ENABLED = true в index.html. Пока выключен: вход через Telegram
+  // закрыт, бот ничего не отправляет, ссылки ведут на сайт (app.techsmartflow.com/?startapp=…), а не на t.me.
+  telegramEnabled: /^(1|true|on|yes)$/i.test(String(process.env.TELEGRAM_ENABLED || '').trim()),
+
   // Security & Telegram Auth
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
   jwtSecret: resolveJwtSecret(),

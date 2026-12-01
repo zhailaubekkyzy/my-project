@@ -1,16 +1,16 @@
 ---
 title: Smartflow Privacy Policy
-version: v1.1
-date: 2026-11-27
+version: v1.2
+date: 2026-12-01
 ---
 
 # Smartflow Privacy Policy
 
-**Version v1.1 · November 27, 2026**
+**Version v1.2 · December 1, 2026**
 
 ## 1. Who we are
 
-This Privacy Policy explains how [Smartflow, Inc.] ("Smartflow", "we", "us") collects, uses and protects personal data when you use the Smartflow Telegram Mini App, the website techsmartflow.com and related services (the "Services").
+This Privacy Policy explains how [Smartflow, Inc.] ("Smartflow", "we", "us") collects, uses and protects personal data when you use the Smartflow web app at app.techsmartflow.com (in a browser or installed on your home screen), the website techsmartflow.com and related services (the "Services").
 
 Smartflow is a platform where marketers build sales funnels, businesses and experts run AI consultants ("Smart consultants") on them, and end clients chat with those consultants.
 
@@ -24,7 +24,7 @@ Smartflow is a platform where marketers build sales funnels, businesses and expe
 
 | Category | Examples | Source |
 |---|---|---|
-| Account data | Telegram ID, username, name, profile photo, language; email; phone number | You, Telegram, Google sign-in |
+| Account data | Username, name, profile photo, language; email; phone number | You, Google sign-in |
 | Profile and business data | Personal or business profile, products, prices, target audience, the "business brain" you fill in | You |
 | Funnel content | Funnel templates, scripts, marketplace cards, warm-up videos and AI-generated media | Marketers and businesses |
 | Conversations | Messages and voice messages between clients and Smart consultants, client status in the funnel | Clients and businesses |
@@ -33,7 +33,9 @@ Smartflow is a platform where marketers build sales funnels, businesses and expe
 | Usage and device data | Pages and features used, clicks, session times, device type, browser, IP address, approximate location | PostHog, Amplitude, server logs |
 | Communications | Emails and SMS we send you, your support requests | You, Resend, [SMS provider] |
 
-**Payments.** Payments through Smartflow are processed by Whop, Inc. You enter card details on Whop's checkout; Smartflow never receives or stores full card numbers. From Whop we receive what we need to keep records: the amount, currency, status (paid, refunded, disputed), the date, and the IDs of the payment and the buyer's membership. Sellers who connect payouts give their identity documents and bank details to Whop, not to Smartflow; we receive only the verification status. To create a seller's Whop account, we send Whop the seller's email and Smartflow account ID. When a buyer pays a seller directly, outside Smartflow's checkout, we do not receive card or bank details.
+**Payments.** Payments through Smartflow are processed by Whop, Inc. You enter card details on Whop's checkout; Smartflow never receives or stores full card numbers. From Whop we receive what we need to keep records and to open or close access: the amount, currency, status (paid, refunded, disputed), the date, the status of a subscription (active, renewing, canceled, ended), and the IDs of the payment and the buyer's membership. Sellers who connect payouts give their identity documents and bank details to Whop, not to Smartflow; we receive only the verification status. To create a seller's Whop account, we send Whop the seller's email and Smartflow account ID. When a buyer pays a seller directly, outside Smartflow's checkout, we do not receive card or bank details.
+
+**Telegram.** Since December 1, 2026, the Services no longer run inside Telegram and do not use Telegram sign-in or Telegram notifications. If you signed in with Telegram before that date, we keep the Telegram ID, username and name already linked to your account until you delete your account or ask us to remove them, and we receive no new data from Telegram.
 
 We do not ask for sensitive data (health, religion, political views and similar). Businesses must not use Smart consultants to collect such data unless the law allows it and they take responsibility for it.
 
@@ -44,7 +46,7 @@ We do not ask for sensitive data (health, religion, political views and similar)
 | Create your account and run the Services: profiles, funnels, marketplace, chats, Office analytics | Contract |
 | Let Smart consultants answer clients on a business's behalf | Contract (with the business) |
 | Sync meetings with Google Calendar | Consent |
-| Send service emails, SMS reports and Telegram notifications | Contract; consent for marketing |
+| Send service emails, SMS reports and app notifications (browser push notifications you turn on) | Contract; consent for marketing and push notifications |
 | Run the beta and referral program | Contract |
 | Understand usage and improve the product | Legitimate interest |
 | Prevent spam, fraud and abuse; keep the Services secure | Legitimate interest |
@@ -88,7 +90,7 @@ We share data only with the service providers below, only as needed to run the S
 | Amplitude | Product analytics | USA |
 | Resend | Transactional email | USA |
 | [SMS provider] | Weekly SMS reports | [location] |
-| Telegram | Runs the Mini App and delivers notifications | Telegram's own policy applies |
+| Browser push services (Apple, Google, Mozilla) | Deliver the app notifications you turn on to your device | Depends on your browser |
 | Google | Sign-in and Calendar | USA |
 | Whop | Payment processing, seller accounts and identity verification, payouts | USA |
 

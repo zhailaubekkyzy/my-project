@@ -30,8 +30,11 @@
     })();
   </script>
 
-  <!-- Telegram WebApp SDK (must load before app scripts) -->
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <!-- Telegram выключен (решение владелицы 1 дек.: SmartFlow отделяется от Telegram). Пока false — скрипт Telegram
+       не загружается, приложение работает как сайт: вход по почте и Google, уведомления на телефон и почту.
+       Включить обратно: true здесь + TELEGRAM_ENABLED=1 в Railway. Скрипт Telegram должен загрузиться до скриптов приложения. -->
+  <script>window.SF_TELEGRAM_ENABLED = false;</script>
+  <script>if (window.SF_TELEGRAM_ENABLED) document.write('<script src="https://telegram.org/js/telegram-web-app.js"><\/script>');</script>
 
   <!-- App theme, then precompiled Tailwind (npm run build:css).
        Order matters: the Play CDN injected Tailwind after app.css, so utilities win ties. -->
@@ -47,7 +50,7 @@
 </head>
 <body class="bg-page text-ink h-full overflow-hidden select-none antialiased flex flex-col font-sans">
 
-  <!-- Root mount point for SmartFlow Telegram Mini App -->
+  <!-- Root mount point for SmartFlow -->
   <div id="app-root" class="w-full flex-1 flex flex-col items-center">
     <!-- Content will be rendered by js/app.js -->
     <div class="p-16 text-center text-muted">

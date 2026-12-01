@@ -122,7 +122,7 @@
         ${row('Версия сервера', sys.commit ? esc(sys.commit) : '—')}
         ${row('База', sys.database === 'postgres' ? 'Supabase ✓' : esc(sys.database))}
         ${row('OpenAI (ответы SI)', sys.openai ? `работает ✓ (${esc(sys.openaiModel)})` : '<span class="text-si">нет ключа</span>')}
-        ${row('Бот Telegram', sys.bot ? 'работает ✓' : '<span class="text-si">нет токена</span>')}
+        ${SF.telegram && SF.telegram() ? row('Бот Telegram', sys.bot ? 'работает ✓' : '<span class="text-si">нет токена</span>') : ''}
         ${row('Письма (вход по почте)', sys.mail ? 'работают ✓' : '<span class="text-si">нет ключа Resend</span>')}
         ${row('Уведомления в браузере', sys.push ? 'работают ✓' : '<span class="text-si">нет ключей</span>')}
         ${!sys.push && o.me.role === 'owner' ? pushKeysBlock() : ''}
@@ -191,12 +191,12 @@
     const yes = (v) => (v === true ? 'да' : v === false ? '<span class="text-si">нет</span>' : '—');
     return `
       ${row('Телефон / система', esc(ctx.platform || '—'))}
-      ${row('Версия Telegram', esc(ctx.tgVersion || '—'))}
+      ${ctx.tgVersion ? row('Версия Telegram', esc(ctx.tgVersion)) : ''}
       ${row('Экран', esc(ctx.route || '—'))}
       ${row('Размер экрана', esc(ctx.screen || '—'))}
       ${row('Тема', ctx.colorScheme === 'dark' ? 'тёмная' : 'светлая')}
       ${row('Интернет', yes(ctx.online))}
-      ${row('Бот может писать', yes(ctx.botCanWrite))}
+      ${SF.telegram && SF.telegram() ? row('Бот может писать', yes(ctx.botCanWrite)) : ''}
       ${row('Вход', esc(ctx.authStatus || '—'))}
       ${row('Версия приложения', esc(ctx.appVersion || '—'))}
       ${row('Язык / часовой пояс', `${esc(ctx.language || '—')} / ${esc(ctx.timezone || '—')}`)}
@@ -239,7 +239,7 @@
       <form onsubmit="SF.admin.reply(event, '${SF.js(f.id)}')" class="glass-card-3d p-3.5 space-y-2 text-xs">
         <div class="font-bold text-ink">${f.reply ? 'Ответить ещё раз' : 'Ответить человеку'}</div>
         <textarea name="text" data-keep="admin-reply" rows="3" maxlength="2000" placeholder="Например: Починили! Закройте и откройте приложение заново." class="w-full p-2.5 rounded-xl bg-sunken border border-line-2 text-ink"></textarea>
-        <div class="text-[10px] text-faint">Ответ появится у человека в чате «Поддержка», бот пришлёт его в Telegram.</div>
+        <div class="text-[10px] text-faint">Ответ появится у человека в чате «Поддержка» и придёт ему уведомлением.</div>
         <div class="grid grid-cols-2 gap-2">
           <button type="submit" name="close" value="0" class="py-2 rounded-xl btn-3d-dark">Ответить</button>
           <button type="submit" name="close" value="1" class="py-2 rounded-xl btn-3d-tiffany">Ответить и закрыть</button>
@@ -263,7 +263,7 @@
     const list = cache[key];
     return `
       <form onsubmit="SF.admin.searchUsers(event)" class="flex gap-2">
-        <input name="q" value="${esc(q)}" autocomplete="off" placeholder="SF-48213, @ник, имя, usr_… или Telegram id" class="flex-1 p-2.5 rounded-xl bg-sunken border border-line-2 text-ink text-xs" />
+        <input name="q" value="${esc(q)}" autocomplete="off" placeholder="SF-48213, @ник, имя, почта или usr_…" class="flex-1 p-2.5 rounded-xl bg-sunken border border-line-2 text-ink text-xs" />
         <button type="submit" class="px-3 rounded-xl btn-3d-tiffany text-xs" aria-label="Найти"><i data-lucide="search" class="w-4 h-4"></i></button>
       </form>
       ${!q ? '<div class="text-[11px] text-muted px-1">Последние, кто заходил:</div>' : ''}
@@ -286,7 +286,7 @@
     const isOwner = state.me.staffRole === 'owner';
     const actionLabel = (a) => ({
       view_chat: `открыл(а) переписку «${esc(a.details.consultant || '')}»`,
-      message: 'написал(а) в Telegram',
+      message: 'написал(а) человеку',
       'feedback:reply': 'ответил(а) на жалобу',
       'feedback:update': 'изменил(а) жалобу',
       'staff:add': 'добавил(а) в команду',
@@ -305,12 +305,11 @@
         ${u.status === 'blocked' ? '<div class="text-xs font-bold text-si">Заблокирован</div>' : ''}
         ${row('Номер', `<button onclick="SF.copyText('${SF.js(u.supportCode || '')}', 'Скопировано')" class="font-mono font-bold">${esc(u.supportCode || '—')}</button>`)}
         ${row('ID в базе', `<button onclick="SF.copyText('${SF.js(u.id)}', 'Скопировано')" class="font-mono">${esc(u.id)}</button>`)}
-        ${row('Telegram id', esc(u.telegramId || '—'))}
-        ${row('Имя в Telegram', esc(u.telegramName))}
+        ${SF.telegram && SF.telegram() ? row('Telegram id', esc(u.telegramId || '—')) + row('Имя в Telegram', esc(u.telegramName)) : row('Имя при входе', esc(u.telegramName))}
         ${row('Своё имя в приложении', esc(u.customName || '—'))}
         ${row('Зарегистрирован(а)', fmtTime(u.createdAt))}
         ${row('Последний вход', fmtTime(u.lastSeenAt))}
-        ${row('Бот может писать', u.botCanWrite === true ? 'да' : u.botCanWrite === false ? '<span class="text-si">нет — уведомления не доходят</span>' : 'неизвестно')}
+        ${SF.telegram && SF.telegram() ? row('Бот может писать', u.botCanWrite === true ? 'да' : u.botCanWrite === false ? '<span class="text-si">нет — уведомления не доходят</span>' : 'неизвестно') : ''}
         ${row('Бизнес-профиль (Офис)', u.businessAgreedAt ? 'включён' : 'нет')}
         ${row('Кэш телефона очищали', fmtTime(u.clientResetAt))}
       `)}
@@ -319,8 +318,8 @@
         <div class="text-xs font-bold text-ink">Быстрые действия</div>
         <div class="grid grid-cols-2 gap-2">
           ${fixBtn(u.id, 'reset_device', 'Очистить данные на телефоне', {}, 'tiffany')}
-          ${btn('Написать в Telegram', `SF.admin.messageUser('${SF.js(u.id)}')`, 'dark', { icon: 'send' })}
-          ${u.customName ? fixBtn(u.id, 'reset_name', 'Вернуть имя из Telegram') : ''}
+          ${btn('Написать человеку', `SF.admin.messageUser('${SF.js(u.id)}')`, 'dark', { icon: 'send' })}
+          ${u.customName ? fixBtn(u.id, 'reset_name', 'Вернуть исходное имя') : ''}
           ${u.hasUploadedPhoto ? fixBtn(u.id, 'remove_photo', 'Удалить фото') : ''}
           ${isOwner && !u.staffRole ? fixBtn(u.id, 'block_user', u.status === 'blocked' ? 'Разблокировать' : 'Заблокировать', { blocked: u.status !== 'blocked' }) : ''}
         </div>
@@ -466,7 +465,7 @@
       `)}
       ${card(`
         <div class="text-xs font-bold text-ink">Ссылка для входа в панель</div>
-        <div class="text-[11px] text-muted leading-relaxed">Отправьте её студенту. Он открывает её в своём Telegram (на телефоне или в Telegram Desktop на компьютере) — сразу открывается панель. Без вашего «Добавить» он увидит только «Панель только для команды».</div>
+        <div class="text-[11px] text-muted leading-relaxed">Отправьте её студенту. Он открывает её в браузере на телефоне или компьютере и входит по почте или через Google — сразу открывается панель. Без вашего «Добавить» он увидит только «Панель только для команды».</div>
         <div class="text-[11px] font-mono text-ink-2 break-all">${panelLink()}</div>
         ${btn('Скопировать ссылку', `SF.copyText('${panelLink()}', 'Ссылка скопирована')`, 'tiffany', { icon: 'copy' })}
       `)}
@@ -511,9 +510,9 @@
     const seconds = mic.state === 'recording' ? Math.floor((Date.now() - mic.startedAt) / 1000) : 0;
     return `
       ${card(`
-        <div class="text-xs text-ink-2 leading-relaxed">Запишите 5–10 секунд и прослушайте. Проверьте на iPhone, iPad и Android — так узнаем, будут ли работать голосовые внутри Telegram. Запись никуда не отправляется.</div>
+        <div class="text-xs text-ink-2 leading-relaxed">Запишите 5–10 секунд и прослушайте. Проверьте на iPhone, iPad и Android — так узнаем, будут ли работать голосовые на этом устройстве. Запись никуда не отправляется.</div>
         ${row('Устройство', esc(d.platform))}
-        ${row('Версия Telegram', esc(d.telegram))}
+        ${d.telegram && d.telegram !== '—' ? row('Версия Telegram', esc(d.telegram)) : ''}
         ${row('Запись в этом приложении', supported ? 'поддерживается ✓' : '<span class="text-si">не поддерживается</span>')}
         ${supported ? row('Формат записи', esc(micFormat() || 'по умолчанию')) : ''}
       `)}
@@ -567,7 +566,7 @@
     } catch (err) {
       mic.state = 'idle';
       mic.error = err && err.name === 'NotAllowedError'
-        ? 'Доступ к микрофону не разрешён. Разрешите микрофон для Telegram в настройках телефона и попробуйте ещё раз.'
+        ? 'Доступ к микрофону не разрешён. Разрешите микрофон для этого приложения в настройках телефона или браузера и попробуйте ещё раз.'
         : `${err && err.name ? err.name : 'Ошибка'}: ${err && err.message ? err.message : ''}`;
     }
     store().notify();
@@ -584,7 +583,7 @@
     store().notify();
     const d = micDevice();
     const r = mic.result || {};
-    const text = `Проверка микрофона: ${d.platform}, Telegram ${d.telegram}; формат ${r.type || '—'}, ${r.seconds || 0} с, ${Math.round((r.size || 0) / 1024)} КБ. Устройство: ${d.device}`;
+    const text = `Проверка микрофона: ${d.platform}${d.telegram && d.telegram !== '—' ? ', Telegram ' + d.telegram : ''}; формат ${r.type || '—'}, ${r.seconds || 0} с, ${Math.round((r.size || 0) / 1024)} КБ. Устройство: ${d.device}`;
     try {
       await api().sendFeedback(text);
       mic.reported = 'sent';
@@ -609,14 +608,14 @@
         ${step(1, 'Найдите человека', 'По кнопке из жалобы или поиском: номер SF-48213 (внизу его Профиля), @ник или имя. Если человек назвал код ошибки (K7P2) — ищите в «Ошибках».')}
         ${step(2, 'Поймите, где проблема', '<b>Телефон</b> — у других всё работает, у него «зависло» или старые данные. <b>Его данные</b> — что-то не так только в его SI-продавце, чате, фото. <b>Код</b> — одна и та же ошибка у многих людей.')}
         ${step(3, 'Почините', '<b>Телефон</b> → «Очистить данные на телефоне». <b>Данные</b> → кнопка в его карточке; сначала покажется «было → станет» и сколько записей изменится. <b>Код</b> → ничего не меняйте, передайте разработчику код ошибки и номер человека.')}
-        ${step(4, 'Ответьте и закройте', 'В жалобе — «Ответить и закрыть»: ответ придёт человеку в чат «Поддержка» и в Telegram.')}
+        ${step(4, 'Ответьте и закройте', 'В жалобе — «Ответить и закрыть»: ответ придёт человеку в чат «Поддержка» и уведомлением.')}
       `)}
 
       ${card(`
         <div class="text-sm font-bold text-ink">Частые случаи</div>
         ${recipe('«Приложение зависло / показывает старое / пустой экран»', 'Карточка → «Очистить данные на телефоне». Попросите закрыть и открыть приложение.')}
         ${recipe('«SI не отвечает в чате»', 'Карточка → чат → если «SI молчит» — «Включить SI». Если SI отвечает шаблоном у всех — на главной панели «нет ключа OpenAI» → владелице.')}
-        ${recipe('«Не приходят уведомления»', 'В карточке «Бот может писать: нет» → попросите: Профиль → «Уведомления в Telegram → Включить».')}
+        ${recipe('«Не приходят уведомления»', 'Попросите человека написать Бадди «включи уведомления» и разрешить их. На iPhone — только в приложении, установленном на экран «Домой». Важное всё равно придёт на почту.')}
         ${recipe('«SI не знает мои материалы»', 'Карточка → SI-мозг: есть «не обработано» → «Досчитать SI-мозг». Проверьте, что материал открыт нужному SI (у N SI).')}
         ${recipe('«Мой SI-продавец не виден в Маркетплейсе»', 'Нужны оффер и включённый показ. «нет оффера» → эксперт заполняет карточку в Офисе. Скрыт командой → «Показать в Маркетплейсе».')}
         ${recipe('«Клиент не может открыть ссылку»', 'SI-продавец «выключен»? → «Включить». Иначе пришлите разработчику ссылку и номер человека.')}
@@ -689,7 +688,7 @@
 
   function messageUser(userId) {
     SF.openModal(`
-      <div class="text-sm font-bold text-ink">Написать человеку в Telegram</div>
+      <div class="text-sm font-bold text-ink">Написать человеку</div>
       <div class="text-[11px] text-muted">Бот пришлёт сообщение с подписью «Поддержка SmartFlow». Дойдёт, только если человек разрешил боту писать.</div>
       <form onsubmit="SF.admin.sendMessage(event, '${SF.js(userId)}')" class="space-y-2">
         <textarea name="text" rows="4" maxlength="2000" class="w-full p-2.5 rounded-xl bg-sunken border border-line-2 text-ink text-xs" placeholder="Здравствуйте! Это поддержка SmartFlow…"></textarea>
@@ -705,7 +704,7 @@
     try {
       const res = await api().admin.message(userId, text);
       SF.closeModal();
-      showToast(res.notified ? 'Отправлено в Telegram' : 'Не дошло: человек не разрешил боту писать');
+      showToast(res.notified ? 'Отправлено' : 'Сохранено у Бадди: уведомление на телефон не дошло');
     } catch (err) {
       showToast(err.message || 'Не отправилось');
     }
@@ -721,7 +720,7 @@
       const res = await api().admin.replyFeedback(feedbackId, text, close);
       e.target.text.value = '';
       cache[`fb:${feedbackId}`] = res.feedback;
-      showToast(res.notified ? 'Ответ отправлен' : 'Ответ сохранён в чате «Поддержка» (в Telegram не дошёл: бот не может писать)');
+      showToast(res.notified ? 'Ответ отправлен' : 'Ответ сохранён в чате «Поддержка» (уведомление на телефон не дошло)');
     } catch (err) {
       showToast(err.message || 'Не отправилось');
     }
@@ -1058,7 +1057,7 @@
           ${canReject ? `<button onclick="SF.admin.decideFunnel('${SF.js(f.id)}', 'reject')" class="py-2.5 rounded-xl btn-3d-dark text-xs">Отклонить</button>` : ''}
           ${canHide ? `<button onclick="SF.admin.decideFunnel('${SF.js(f.id)}', 'hide')" class="py-2.5 rounded-xl btn-3d-dark text-xs">Снять с публикации</button>` : ''}
         </div>
-        <div class="text-[10px] text-faint">Автор получит уведомление у Бадди и в Telegram. Решение пишется в журнал команды.</div>
+        <div class="text-[10px] text-faint">Автор получит уведомление у Бадди. Решение пишется в журнал команды.</div>
       `) : ''}
     `;
   }

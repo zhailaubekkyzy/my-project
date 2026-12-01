@@ -11,8 +11,11 @@ const testOutbox = [];
 
 // Link that opens the Mini App on a given screen: t.me/<bot>/<app>?startapp=<param>
 // startapp allows only A-Z a-z 0-9 _ - and up to 64 characters.
+// Telegram выключен (config.telegramEnabled): та же ссылка, но на сайт — app.techsmartflow.com/?startapp=<param>.
 function miniAppLink(startParam) {
-  const base = `https://t.me/${config.telegramBotUsername}/${config.telegramAppShortName}`;
+  const base = config.telegramEnabled
+    ? `https://t.me/${config.telegramBotUsername}/${config.telegramAppShortName}`
+    : `${config.webAppUrl}/`;
   if (!startParam) return base;
   const safe = String(startParam).replace(/[^A-Za-z0-9_-]/g, '').slice(0, 64);
   return `${base}?startapp=${safe}`;
@@ -32,6 +35,8 @@ async function telegramIdOfUser(userId) {
  * that opens the Mini App on startParam. Returns true if Telegram accepted it. Never throws.
  */
 async function sendTelegram(userId, { text, buttonText, startParam }) {
+  // Telegram выключен: канал молчит, уведомление остаётся у Бадди и идёт на телефон (Web Push) и на почту
+  if (!config.telegramEnabled) return false;
   try {
     const chatId = await telegramIdOfUser(userId);
     if (!chatId) return false;

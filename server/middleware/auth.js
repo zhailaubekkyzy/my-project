@@ -6,7 +6,7 @@ const config = require('../config');
 const BLOCKED_RESPONSE = {
   error: 'forbidden',
   code: 'USER_BLOCKED',
-  message: 'Доступ к SmartFlow приостановлен. Если это ошибка — напишите в поддержку @' + config.telegramBotUsername + '.'
+  message: 'Доступ к SmartFlow приостановлен. Если это ошибка — напишите в поддержку SmartFlow.'
 };
 
 function requireAuth(req, res, next) {
@@ -15,7 +15,7 @@ function requireAuth(req, res, next) {
     return res.status(401).json({
       error: 'unauthorized',
       code: 'AUTH_REQUIRED',
-      message: 'Требуется авторизация в Telegram Mini App'
+      message: 'Войдите в SmartFlow, чтобы продолжить'
     });
   }
 

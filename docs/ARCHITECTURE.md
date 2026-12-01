@@ -1220,6 +1220,25 @@ Telegram `activated`) и при появлении сети — проверка
 SmartFlow маркетологу, причина ошибки) · `payment_reserves` (резерв и когда освобождается) · `payment_events` (принятые
 вебхуки, один раз по номеру). Песочница и боевой режим не смешиваются: в строках есть `provider_env`.
 
+## Telegram выключен (решение владелицы 1 дек.)
+
+SmartFlow отделяется от Telegram. Код Telegram не удалён: всё держится на двух выключателях.
+- **Сервер:** `config.telegramEnabled` (`TELEGRAM_ENABLED=1` в Railway). Выключен: `POST /api/auth/telegram` → 403
+  `TELEGRAM_DISABLED`; `telegram-bot.sendTelegram` ничего не отправляет (уведомления остаются у Бадди, идут Web Push и
+  важное — на почту); `miniAppLink(param)` даёт `WEB_APP_URL/?startapp=param` вместо `t.me/...` (уведомления, письма,
+  ссылки продавцов, `app.appLink`); «Поделиться контактом» не предлагается и `/chat/:slug/contact` → 403. `/api/health` →
+  `telegram.enabled`, `app.telegram` при входе.
+- **Приложение:** `window.SF_TELEGRAM_ENABLED` в `index.html` (`SF.telegram()`). Выключен — скрипт `telegram-web-app.js`
+  не загружается, поэтому `SF.inTelegram()` = false и приложение везде работает как сайт: вход по почте и Google,
+  «Сессия завершена» → экран входа, ссылки на этот же сайт. Слова «Telegram» убраны из клиентских текстов и словаря
+  `js/i18n.js`; в панели поддержки строки про Telegram видны только при включённом Telegram. Тексты, которые
+  показываются только внутри Telegram, оставлены как были — на случай включения.
+- **Лендинг** `techsmartflow.com` — без кнопок и ссылок Telegram; **юр. документы v1.2** (1 дек.) — без Telegram,
+  с абзацем о прекращении работы через Telegram (privacy) и уточнениями по Whop (доллары, продления, доступ при
+  возврате и споре).
+- Включить обратно: `TELEGRAM_ENABLED=1` + `window.SF_TELEGRAM_ENABLED = true`, вернуть кнопки на лендинг и Telegram в
+  документы (история git, PR об отключении).
+
 ## Живой лендинг AI-продавца (решения владелицы 29–30 нояб.; ТЗ — `docs/LIVE-LANDING.md`)
 
 Третий вход к AI-продавцу: страница из блоков эксперта `app.techsmartflow.com/l/<slug>`, вопросы после блоков, окошки

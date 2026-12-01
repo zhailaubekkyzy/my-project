@@ -19,6 +19,14 @@ const landingService = require('../services/landing-service');
  */
 router.post('/telegram', async (req, res, next) => {
   try {
+    // Telegram выключен (решение владелицы 1 дек.): вход только по почте и через Google
+    if (!config.telegramEnabled) {
+      return res.status(403).json({
+        error: 'forbidden',
+        code: 'TELEGRAM_DISABLED',
+        message: 'Вход через Telegram выключен. Войдите по почте или через Google.'
+      });
+    }
     const { initData } = req.body;
 
     if (!initData) {

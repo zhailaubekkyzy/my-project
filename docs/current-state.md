@@ -24,6 +24,11 @@
 | Поддержка | `staff`, `feedback`, `error_log`, `admin_actions` |
 | Старые (первая версия) | `funnel_templates`, `funnel_subscriptions`, `project_members`, `platform_subscriptions` |
 
+## Telegram выключен (1 дек.)
+
+Решение владелицы: SmartFlow отделяется от Telegram. Выключено везде, код сохранён (`TELEGRAM_ENABLED`,
+`window.SF_TELEGRAM_ENABLED`) — подробно `docs/ARCHITECTURE.md`, «Telegram выключен». Юр. документы v1.2.
+
 ## Живой лендинг (30 нояб.)
 
 ТЗ — `docs/LIVE-LANDING.md`. Сделаны шаги 1–2 из 5 (раздел 16): миграция 041, гость без входа (`POST /api/landing/guest`),

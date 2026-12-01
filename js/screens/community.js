@@ -97,7 +97,7 @@
   }
 
   function renderList(state) {
-    if (!SF.data.signedIn()) return SF.emptyState('buddy', 'Сообщества экспертов', 'Откройте приложение в Telegram, чтобы увидеть сообщества.');
+    if (!SF.data.signedIn()) return SF.emptyState('buddy', 'Сообщества экспертов', 'Войдите в SmartFlow, чтобы увидеть сообщества.');
     const business = store().isBusinessView();
     const mine = remote().mine;
     const catalog = remote().catalog;
@@ -666,7 +666,7 @@
   };
 
   function renderCommunity(route) {
-    if (!SF.data.signedIn()) return SF.emptyState('assistant', 'Откройте приложение в Telegram', 'Сообщества доступны после входа через Telegram.');
+    if (!SF.data.signedIn()) return SF.emptyState('assistant', 'Войдите в SmartFlow', 'Сообщества доступны после входа.');
     if (SF.data.isMissing(store().data, `com:${route.id}`)) return SF.emptyState('assistant', 'Сообщество не найдено', 'Возможно, ссылка устарела.');
     const c = (remote().view || {})[route.id];
     if (!c) return '<div class="text-xs text-muted">Загружаю…</div>';

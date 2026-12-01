@@ -14,6 +14,8 @@ process.env.DB_FILE = TEST_DB_FILE;
 const TEST_DRIVER = process.env.TEST_DATABASE_URL ? 'postgres' : 'sqlite';
 process.env.DB_DRIVER = TEST_DRIVER;
 if (TEST_DRIVER === 'postgres') process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+// Most tests were written with Telegram on; the «Telegram выключен» test switches config.telegramEnabled off itself
+process.env.TELEGRAM_ENABLED = '1';
 // Fake token: tests only need a value to sign initData with. Never put a real bot token here.
 process.env.TELEGRAM_BOT_TOKEN = '1234567890:TEST_ONLY_fake_bot_token_not_real';
 process.env.JWT_SECRET = 'sf_test_jwt_secret_key_stage1_testing_12345';
@@ -4549,14 +4551,14 @@ async function runAllTests() {
 
   await test('93. Юридические документы: /privacy, /terms, /dpa, /dmca с версией и датой, раздел DMCA по якорю', async () => {
     const legalDocs = require('../server/services/legal-docs');
-    assert.deepStrictEqual(legalDocs.versions(), { privacy: 'v1.1', terms: 'v1.1', dpa: 'v1.1' });
+    assert.deepStrictEqual(legalDocs.versions(), { privacy: 'v1.2', terms: 'v1.2', dpa: 'v1.2' });
     for (const [slug, title] of [['privacy', 'Smartflow Privacy Policy'], ['terms', 'Smartflow Terms of Service'], ['dpa', 'Smartflow Data Processing Addendum']]) {
       const res = await fetch(`${baseUrl}/${slug}`);
       assert.strictEqual(res.status, 200, slug);
       assert.ok(/text\/html/.test(res.headers.get('content-type')), slug);
       const html = await res.text();
       assert.strictEqual((html.match(/<h1/g) || []).length, 1, `${slug}: one title`);
-      assert.ok(html.includes(title) && html.includes('Version 1.1 · Effective November 27, 2026'), slug);
+      assert.ok(html.includes(title) && html.includes('Version 1.2 · Effective December 1, 2026'), slug);
       // Footer on every page: Privacy and Terms links (Google sign-in verification)
       assert.ok(html.includes('href="/privacy"') && html.includes('href="/terms"'), `${slug}: footer`);
       assert.ok(!html.includes('<script'), `${slug}: no scripts`);
@@ -5828,6 +5830,64 @@ async function runAllTests() {
     assert.strictEqual(fromPage[0].landingBlock, 'hero');
     assert.strictEqual(fromPage.at(-1).text, 'Когда старт?');
     assert.strictEqual(fromPage.at(-1).landingKind, 'window');
+  });
+
+  await test('120. Telegram выключен: вход закрыт, бот молчит, ссылки на сайт, в приложении и текстах нет Telegram', async () => {
+    const notifyService = require('../server/services/notify-service');
+    const appInfo = require('../server/services/app-info');
+    const saved = config.telegramEnabled;
+    config.telegramEnabled = false;
+    try {
+      // Sign-in through Telegram is closed
+      const tgLogin = await api('POST', '/api/auth/telegram', null, { initData: createTelegramInitData(process.env.TELEGRAM_BOT_TOKEN, { id: 300901, first_name: 'Тест' }) });
+      assert.strictEqual(tgLogin.status, 403);
+      assert.strictEqual(tgLogin.body.code, 'TELEGRAM_DISABLED');
+      // The bot sends nothing; the notification stays at Buddy
+      telegramBot.testOutbox.length = 0;
+      await notifyService.notifyUser(clientUser.id, 'Проверка без Telegram', { buttonText: 'Открыть' });
+      assert.strictEqual(telegramBot.testOutbox.length, 0, 'Nothing goes to Telegram');
+      assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND text = 'Проверка без Telegram'`, [clientUser.id])).n), 1, 'Saved at Buddy');
+      // Links lead to the website, not t.me
+      assert.strictEqual(telegramBot.miniAppLink('S_support'), `${config.webAppUrl}/?startapp=S_support`);
+      const info = await appInfo.forUser(clientUser.id);
+      assert.strictEqual(info.telegram, false);
+      assert(!info.appLink.includes('t.me'));
+      assert.strictEqual((await api('GET', '/api/health')).body.telegram.enabled, false);
+      // «Поделиться контактом» is a Telegram feature: not offered and closed
+      const contact = await api('POST', `/api/chat/${projectA.slug}/contact`, tokenClient, { response: 'x' });
+      assert.strictEqual(contact.status, 403);
+      assert.strictEqual(contact.body.code, 'TELEGRAM_DISABLED');
+      const lead = await chatService.leadForUser(projectA, clientUser.id);
+      const tools = await chatService.chatTools(projectA, lead, [{ sender: 'ai', text: 'Оставьте, пожалуйста, ваш номер телефона' }]);
+      assert.strictEqual(tools.contact, false);
+    } finally {
+      config.telegramEnabled = saved;
+    }
+    // With Telegram on, everything is as before
+    assert(telegramBot.miniAppLink('S_support').startsWith('https://t.me/'));
+    // The app does not load Telegram's script and says nothing about Telegram to people
+    const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    const index = read('index.html');
+    assert(index.includes('window.SF_TELEGRAM_ENABLED = false;'), 'Switched off in the app');
+    assert(!/^\s*<script src="https:\/\/telegram\.org/m.test(index), 'Telegram script is not loaded by default');
+    const screens = ['js/screens/chats.js', 'js/screens/groups.js', 'js/screens/community.js', 'js/screens/office.js', 'js/screens/buddy.js', 'js/screens/funnels.js', 'js/screens/profile.js'];
+    for (const f of screens) {
+      const src = read(f);
+      for (const phrase of ['Откройте приложение в Telegram', 'после входа через Telegram', 'для Telegram в настройках', 'и в Telegram', 'сообщение в Telegram', 'Instagram, Telegram']) {
+        assert(!src.includes(phrase), `${f}: «${phrase}»`);
+      }
+    }
+    // techsmartflow.com and the legal documents
+    for (const f of ['landing/public/index.html', 'landing/public/ru/index.html']) {
+      const html = read(f);
+      assert(!html.includes('t.me/'), `${f}: no t.me links`);
+      assert(!html.includes('Telegram'), `${f}: no Telegram`);
+    }
+    for (const f of ['legal/terms.md', 'legal/dpa.md']) assert(!read(f).includes('Telegram'), f);
+    const privacy = read('legal/privacy.md');
+    assert(privacy.includes('version: v1.2'));
+    assert.strictEqual(privacy.split('\n').filter(l => l.includes('Telegram')).length, 1, 'Only the paragraph that Smartflow no longer uses Telegram');
+    assert(read('legal/terms.md').includes('Prices for checkout through Smartflow are in US dollars'));
   });
 
   await new Promise(resolve => httpServer.close(resolve));

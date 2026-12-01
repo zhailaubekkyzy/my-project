@@ -69,7 +69,7 @@ async function start(rawEmail, ip = '', lang = 'ru') {
   }
   const devOnly = !mail.isConfigured() && config.devLoginAllowed;
   if (!mail.isConfigured() && !devOnly) {
-    throw new EmailLoginError('Вход по почте скоро заработает — откройте SmartFlow в Telegram', 503, 'MAIL_NOT_CONFIGURED');
+    throw new EmailLoginError('Вход по почте временно недоступен — попробуйте войти через Google или чуть позже', 503, 'MAIL_NOT_CONFIGURED');
   }
   const code = String(crypto.randomInt(0, 1000000)).padStart(6, '0');
   await db.run(

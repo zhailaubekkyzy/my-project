@@ -64,7 +64,7 @@ async function findOrCreateLead(project, { clientId, name, username, avatarUrl, 
   await db.run(
     `INSERT INTO clients (id, project_id, business_id, external_client_id, name, username, avatar_url, status, funnel_step, deal_value, tags, last_message, is_demo)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'new', 'step-1', 0, '[]', ?, 0)`,
-    [leadId, project.id, businessId, clientId || `anon_${Date.now()}`, name || 'Клиент Telegram', username || null, avatarUrl || null, lastMessage || null]
+    [leadId, project.id, businessId, clientId || `anon_${Date.now()}`, name || 'Клиент', username || null, avatarUrl || null, lastMessage || null]
   );
   return db.get('SELECT * FROM clients WHERE id = ?', [leadId]);
 }
@@ -85,7 +85,7 @@ async function leadForUser(project, userId, { create = true, entry = null } = {}
   const ownTest = userId === project.owner_id;
   const lead = await findOrCreateLead(project, {
     clientId: userId,
-    name: ownTest ? 'Вы (проверка)' : (user ? displayNameOf(user) : 'Клиент Telegram'),
+    name: ownTest ? 'Вы (проверка)' : (user ? displayNameOf(user) : 'Клиент'),
     username: user ? user.username : null,
     avatarUrl: user ? (mediaUrl(user.photo_media_id) || user.avatar_url) : null
   });
@@ -398,7 +398,8 @@ const ASKS_MEETING = /(запис|встреч|созвон|консультац
 async function chatTools(project, lead, messages) {
   if (!lead) return { contact: false, receipt: false, booking: false };
   const recent = messages.filter(m => m.sender !== 'client').slice(-RECENT_OTHER).map(m => m.text || '');
-  const contact = !lead.contact_consent_at && recent.some(t => ASKS_CONTACT.test(t));
+  // «Поделиться контактом» — кнопка Telegram: без Telegram её нет
+  const contact = require('../config').telegramEnabled && !lead.contact_consent_at && recent.some(t => ASKS_CONTACT.test(t));
   let receipt = false;
   if (project.payment_url && lead.funnel_status !== 'bought') {
     receipt = recent.some(t => ASKS_RECEIPT.test(t)) || await funnelService.hasEvent(lead.id, 'buy_clicked');
@@ -534,7 +535,7 @@ async function createHumanRequest(project, lead, { reason, leadName, leadUsernam
   await db.run(
     `INSERT INTO direct_inquiries (id, project_id, client_id, business_id, lead_name, lead_username, reason, urgency, status, is_demo)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'urgent', 'waiting', 0)`,
-    [inquiryId, project.id, lead.id, lead.business_id || null, leadName || lead.name || 'Клиент Telegram', leadUsername || lead.username || null, text]
+    [inquiryId, project.id, lead.id, lead.business_id || null, leadName || lead.name || 'Клиент', leadUsername || lead.username || null, text]
   );
   if (pauseSi && !isSiPaused(lead)) await setResponsible(lead, { type: 'human', userId: project.owner_id });
   await funnelService.recordEvent(lead, 'handed_to_human', CLIENT);
