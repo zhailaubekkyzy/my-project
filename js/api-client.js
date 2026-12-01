@@ -53,6 +53,16 @@
 
   const withCode = (text, code) => `${text} (код ${code})`;
 
+  // Часовой пояс устройства — с каждым запросом: сервер сам запоминает его у человека (server/services/tz-service.js)
+  function timeZoneHeaders() {
+    const h = { 'X-Tz-Offset': String(-new Date().getTimezoneOffset()) };
+    try {
+      const name = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (name) h['X-Time-Zone'] = name;
+    } catch (e) { /* only the offset */ }
+    return h;
+  }
+
   async function apiFetch(endpoint, options = {}) {
     const headers = {
       'Content-Type': 'application/json',
@@ -61,6 +71,7 @@
 
     if (sessionToken) {
       headers['Authorization'] = `Bearer ${sessionToken}`;
+      Object.assign(headers, timeZoneHeaders());
     }
 
     // Never wait forever: a reading request gives up after 20 s; sending (an SI reply, a file,
@@ -515,6 +526,7 @@
       mine: () => apiFetch('/api/ready-funnels/mine'),
       get: (id) => apiFetch(`/api/ready-funnels/${encodeURIComponent(id)}`),
       checkout: (id) => apiFetch(`/api/ready-funnels/${encodeURIComponent(id)}/checkout`, { method: 'POST', body: '{}' }),
+      cancelSubscription: (pid) => apiFetch(`/api/ready-funnels/purchases/${encodeURIComponent(pid)}/cancel-subscription`, { method: 'POST', body: '{}' }),
       submit: (data) => apiFetch('/api/ready-funnels', { method: 'POST', body: JSON.stringify(data) }),
       update: (id, data) => apiFetch(`/api/ready-funnels/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(data) }),
       withdraw: (id) => apiFetch(`/api/ready-funnels/${encodeURIComponent(id)}`, { method: 'DELETE' }),

@@ -162,12 +162,31 @@ router.post('/:id/checkout', async (req, res, next) => {
   }
 });
 
+/**
+ * POST /api/ready-funnels/purchases/:pid/cancel-subscription — эксперт отменяет подписку через Whop сам:
+ * продлений больше не будет, шаблон работает до конца оплаченного месяца.
+ */
+router.post('/purchases/:pid/cancel-subscription', async (req, res, next) => {
+  try {
+    const row = await db.get('SELECT payment_order_id FROM funnel_purchases WHERE id = ? AND expert_id = ?', [req.params.pid, req.user.userId]);
+    if (!row || !row.payment_order_id) return res.status(404).json({ error: 'not_found', code: 'NOT_FOUND', message: 'Подписка не найдена' });
+    const order = await require('../services/payments/checkout').cancelSubscription(row.payment_order_id, req.user.userId);
+    res.json({ canceled: order.status === 'canceled' });
+  } catch (err) {
+    require('./payments').sendPaymentError(req, res, next, err);
+  }
+});
+
 /** GET /api/ready-funnels/:id — one funnel (published, or the author's own) */
 router.get('/:id', handle(async (req, res) => {
   let funnel = await funnels.getForUser(req.user.userId, req.params.id);
   if (!funnel && await purchases.mineFor(req.user.userId, req.params.id)) funnel = await funnels.getBought(req.params.id);
   if (!funnel) return res.status(404).json({ error: 'not_found', message: 'Шаблон не найден или снят с публикации' });
   funnel.myPurchase = await purchases.mineFor(req.user.userId, funnel.id);
+  if (funnel.myPurchase && funnel.myPurchase.paymentOrderId) {
+    const o = await db.get('SELECT status FROM payment_orders WHERE id = ?', [funnel.myPurchase.paymentOrderId]);
+    funnel.myPurchase.subscriptionCanceled = Boolean(o && o.status === 'canceled');
+  }
   // Оплата через SmartFlow (Whop): цена, политика возврата и продавец готов принимать оплату
   funnel.online = await require('../services/payments/subjects/ready-funnel').onlineOffer(await db.get('SELECT * FROM ready_funnels WHERE id = ?', [funnel.id]));
   funnel.results = (await purchases.resultsFor([funnel.id]))[funnel.id] || null;

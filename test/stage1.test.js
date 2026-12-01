@@ -4848,6 +4848,7 @@ async function runAllTests() {
           return json(checkout);
         }
         if (path === '/checkout_configurations/ch_98') return json(checkout);
+        if (path === '/products' && options.method === 'POST') return json({ id: 'prod_98' });
         if (path.startsWith('/payments?')) return json({ data: payments, page_info: {} });
         const m = path.match(/^\/payments\/([^/]+)\/fees$/);
         if (m) return json({ data: fees[m[1]] || [] });
@@ -4886,6 +4887,7 @@ async function runAllTests() {
       assert.strictEqual(create.body.variant.initial_price, 5);
       assert.strictEqual(create.body.variant.renewal_price, 5);
       assert.strictEqual(create.body.variant.application_fee_amount, 0.05, 'SmartFlow 1%');
+      assert.strictEqual(create.body.variant.product_id, 'prod_98', 'Whop needs a product for a subscription');
       const order = await db.get("SELECT * FROM payment_orders WHERE kind = 'fee_test' AND status <> 'canceled' ORDER BY created_at DESC LIMIT 1");
       assert.strictEqual(order.subject_id, 'plan_98');
       assert.strictEqual(Number(order.platform_fee_bps), 100);
@@ -5321,7 +5323,7 @@ async function runAllTests() {
       assert.strictEqual(order.status, 'pending');
       assert.strictEqual(order.kind, 'template_subscription');
       assert.strictEqual(Number(order.amount_minor), 2900);
-      assert.strictEqual((await db.get('SELECT whop_product_id FROM ready_funnels WHERE id = ?', [funnel.id])).whop_product_id, 'prod_1');
+      assert.strictEqual((await db.get('SELECT whop_product_id FROM ready_funnels WHERE id = ?', [funnel.id])).whop_product_id, 'sandbox:biz_mk_3a:prod_1', 'Kept with the mode and the sub-account');
       // Pressed again: the product is not made twice
       await api('POST', `/api/ready-funnels/${funnel.id}/checkout`, ex);
       assert.strictEqual(w.state.products, 1);
@@ -5607,6 +5609,123 @@ async function runAllTests() {
     assert.strictEqual(await exists(young.id), true, 'A new guest stays');
     assert.strictEqual(await exists(expertA_InternalId), true, 'People are never touched');
     assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM conversations WHERE client_id = ?', [activeLead.id])).n), 1);
+  });
+
+  await test('113. Проверка оплат по шагам: версия API Whop, $ на карточке, отмена подписки, налог и невидимые удержания без ложной тревоги, продукт на режим', async () => {
+    assert(shop3a, 'test 103 made the funnel');
+    const w = await whopSetup();
+    const savedAdmins = require('../server/config').adminUsers;
+    const headers = [];
+    const fetchBefore = global.fetch;
+    global.fetch = async (url, options = {}) => {
+      if (String(url).startsWith('https://sandbox-api.whop.com/') || String(url).startsWith('https://api.whop.com/')) headers.push(options.headers || {});
+      if (String(url).startsWith('https://api.whop.com/')) return fetchBefore(String(url).replace('https://api.whop.com/', 'https://sandbox-api.whop.com/'), options);
+      if (/\/memberships\/[^/]+\/cancel$/.test(String(url))) {
+        w.calls.push({ method: options.method, path: String(url).replace(/^.*\/api\/v1/, ''), body: JSON.parse(options.body) });
+        return new Response(JSON.stringify({ id: 'mem', status: 'active' }), { status: 200 });
+      }
+      return fetchBefore(url, options);
+    };
+    try {
+      const ex3 = await tokenFor({ id: 1060001, first_name: 'Третий', last_name: 'Эксперт' });
+      const ex3Id = authService.verifySessionToken(ex3).userId;
+      // The card in the catalogue shows the real price in dollars, whatever the author typed
+      await db.run(`UPDATE ready_funnels SET price_label = '15 000 ₸' WHERE id = ?`, [shop3a.funnelId]);
+      const page = (await api('GET', `/api/ready-funnels/${shop3a.funnelId}`, ex3)).body.funnel;
+      assert.strictEqual(page.priceLabel, '$29 / мес');
+
+      const start = await api('POST', `/api/ready-funnels/${shop3a.funnelId}/checkout`, ex3);
+      assert.strictEqual(start.status, 201);
+      assert(headers.length && headers.every(h => h['Api-Version-Date'] === '2026-11-13-1'), 'Every request to Whop names the API version');
+
+      // Whop added a tax on top ($31.90): the fee is still checked against the price → no false alarm
+      w.state.fees.pay_6_1 = appFee('0.29');
+      await whopHook('payment.succeeded', { id: 'pay_6_1', status: 'paid', billing_reason: 'subscription_create', total: { amount: '31.90', decimals: 2 }, membership_id: 'mem_6', metadata: { smartflow_order: start.body.orderId } }, 'msg_6_1');
+      w.state.fees.pay_6_2 = appFee('0.29');
+      await whopHook('payment.succeeded', { id: 'pay_6_2', status: 'paid', billing_reason: 'subscription_cycle', total: { amount: '31.90', decimals: 2 }, membership_id: 'mem_6' }, 'msg_6_2');
+      // The fees cannot be seen at all (an empty list): unknown, not «no fee»
+      await whopHook('payment.succeeded', { id: 'pay_6_3', status: 'paid', billing_reason: 'subscription_cycle', total: { amount: '29.00', decimals: 2 }, membership_id: 'mem_6' }, 'msg_6_3');
+      const unknown = await db.get(`SELECT application_fee_minor FROM payment_charges WHERE provider_payment_id = 'pay_6_3'`);
+      assert.strictEqual(unknown.application_fee_minor, null);
+      const owner = await tokenFor({ id: 1060009, first_name: 'Владелица', last_name: 'Аудит' });
+      require('../server/config').adminUsers = ['1060009'];
+      const noFee = await require('../server/services/payments/events').renewalsWithoutFee();
+      assert.strictEqual(noFee, 1, 'Only the one from test 104 (fee really missing); tax and unknown fees are not alarms');
+
+      // The expert cancels the subscription: no more renewals, the template works to the end of the month
+      const p = (await api('GET', `/api/ready-funnels/${shop3a.funnelId}`, ex3)).body.funnel.myPurchase;
+      assert.strictEqual(p.subscriptionCanceled, false);
+      const other = await tokenFor({ id: 1060002, first_name: 'Чужой', last_name: 'Человек' });
+      assert.strictEqual((await api('POST', `/api/ready-funnels/purchases/${p.id}/cancel-subscription`, other)).status, 404, 'Not someone else’s');
+      const res = await api('POST', `/api/ready-funnels/purchases/${p.id}/cancel-subscription`, ex3);
+      assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+      const cancel = w.calls.find(c => c.path === '/memberships/mem_6/cancel');
+      assert.strictEqual(cancel.body.cancel_at_period_end, true, 'Access stays to the end of the paid month');
+      const after = (await api('GET', `/api/ready-funnels/${shop3a.funnelId}`, ex3)).body.funnel.myPurchase;
+      assert.strictEqual(after.subscriptionCanceled, true);
+      assert.strictEqual(after.status, 'active');
+      assert.strictEqual((await db.get('SELECT status FROM funnel_purchases WHERE id = ?', [p.id])).status, 'active');
+
+      // Real Whop instead of the sandbox: the sandbox product is not reused — a new one is made
+      w.config.payments.whop = { ...w.config.payments.whop, env: 'production', apiBase: 'https://api.whop.com/api/v1' };
+      await db.run(`INSERT INTO payment_accounts (id, user_id, provider, provider_env, provider_account_id, status) VALUES ('pac_3a_mk_prod', ?, 'whop', 'production', 'biz_mk_real', 'ready')`, [shop3a.mkId]);
+      const before = w.state.products;
+      const ex4 = await tokenFor({ id: 1060003, first_name: 'Четвёртый', last_name: 'Эксперт' });
+      assert.strictEqual((await api('POST', `/api/ready-funnels/${shop3a.funnelId}/checkout`, ex4)).status, 201);
+      assert.strictEqual(w.state.products, before + 1);
+      assert.strictEqual((await db.get('SELECT whop_product_id FROM ready_funnels WHERE id = ?', [shop3a.funnelId])).whop_product_id, `production:biz_mk_real:prod_${before + 1}`);
+      void ex3Id;
+    } finally {
+      require('../server/config').adminUsers = savedAdmins;
+      global.fetch = fetchBefore;
+      w.restore();
+    }
+  });
+
+  await test('114. Часовой пояс: приложение сообщает его с каждым запросом, летнее время учитывается, неизвестен — Нью-Йорк', async () => {
+    const tz = require('../server/services/tz-service');
+    const config = require('../server/config');
+    const broadcastService = require('../server/services/broadcast-service');
+    // Summer and winter time are counted by the zone name
+    assert.strictEqual(tz.offsetAt('America/New_York', new Date('2026-01-15T12:00:00Z')), -300);
+    assert.strictEqual(tz.offsetAt('America/New_York', new Date('2026-07-01T12:00:00Z')), -240);
+    assert.strictEqual(tz.offsetAt('Asia/Tashkent', new Date('2026-07-01T12:00:00Z')), 300);
+    assert.strictEqual(tz.offsetAt('Mars/Base'), null);
+    assert.strictEqual(tz.validName('Europe/Moscow; DROP TABLE users'), false);
+
+    const token = await tokenFor({ id: 1140001, first_name: 'Клиент', last_name: 'Пояс' });
+    const userId = authService.verifySessionToken(token).userId;
+    const call = (headers) => fetch(baseUrl + '/api/me/pulse', { headers: { Authorization: `Bearer ${token}`, ...headers } });
+    // Any screen — the device's zone is remembered (before, only Buddy and booking a meeting did it)
+    assert.strictEqual((await call({ 'X-Time-Zone': 'America/Chicago', 'X-Tz-Offset': '-300' })).status, 200);
+    await new Promise(r => setTimeout(r, 50));
+    let row = await db.get('SELECT tz_name, tz_offset_minutes FROM users WHERE id = ?', [userId]);
+    assert.strictEqual(row.tz_name, 'America/Chicago');
+    assert.strictEqual(Number(row.tz_offset_minutes), tz.offsetAt('America/Chicago'));
+    // A broken name is ignored; the zone stays
+    await call({ 'X-Time-Zone': 'not a zone', 'X-Tz-Offset': '9999' });
+    await new Promise(r => setTimeout(r, 50));
+    row = await db.get('SELECT tz_name FROM users WHERE id = ?', [userId]);
+    assert.strictEqual(row.tz_name, 'America/Chicago');
+    // The browser may send the headers (CORS)
+    const pre = await fetch(baseUrl + '/api/me/pulse', { method: 'OPTIONS', headers: { Origin: 'https://app.techsmartflow.com', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization,x-time-zone,x-tz-offset' } });
+    assert(/x-time-zone/i.test(pre.headers.get('access-control-allow-headers') || ''), 'Allowed from the app');
+
+    // Broadcasts and «Клиент замолчал»: the client's own hour, with summer time
+    await db.run(`UPDATE users SET tz_name = 'America/New_York' WHERE id = ?`, [userId]);
+    tz.forget(userId);
+    assert.strictEqual(await broadcastService.localHour({ external_client_id: userId }, new Date('2026-07-01T13:00:00Z')), 9, 'Summer: UTC−4');
+    assert.strictEqual(await broadcastService.localHour({ external_client_id: userId }, new Date('2026-01-15T13:00:00Z')), 8, 'Winter: UTC−5');
+    // Unknown zone — New York (the main market), unless DEFAULT_TZ_OFFSET_MINUTES is set
+    const saved = config.defaultTzOffset;
+    try {
+      config.defaultTzOffset = null;
+      assert.strictEqual(await broadcastService.localHour({ external_client_id: 'tg_someone' }, new Date('2026-07-01T13:00:00Z')), 9);
+      config.defaultTzOffset = 180;
+      assert.strictEqual(await broadcastService.localHour({ external_client_id: 'tg_someone' }, new Date('2026-07-01T13:00:00Z')), 16);
+    } finally {
+      config.defaultTzOffset = saved;
+    }
   });
 
   await new Promise(resolve => httpServer.close(resolve));

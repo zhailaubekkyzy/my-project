@@ -361,8 +361,10 @@
     }
     // Active: the month; the bought template becomes a NEW SI-продавец (owner's decision 22 Nov.)
     const material = p.steps.filter(st => st.needsMaterial);
-    const month = p.priceType === 'monthly' && p.online ? `
-      <div class="text-[11px] text-ink-2">Оплачено до ${fmtDay(p.paidUntil)}. Подписка продлевается сама каждый месяц.</div>` : p.priceType === 'monthly' ? `
+    const month = p.priceType === 'monthly' && p.online ? (p.subscriptionCanceled ? `
+      <div class="text-[11px] text-ink-2">Подписка отменена — шаблон работает до ${fmtDay(p.paidUntil)}, дальше SI вернётся к вашей методологии.</div>` : `
+      <div class="text-[11px] text-ink-2">Оплачено до ${fmtDay(p.paidUntil)}. Подписка продлевается сама каждый месяц.</div>
+      <button type="button" onclick="SF.funnels.cancelSubscription('${SF.js(p.id)}')" class="w-full py-2 rounded-xl btn-3d-dark text-[11px]">Отменить подписку</button>`) : p.priceType === 'monthly' ? `
       <div class="text-[11px] ${p.expired ? 'text-si' : 'text-ink-2'}">${p.expired ? 'Оплаченный месяц закончился — SI вернулся к вашей методологии.' : `Оплачено до ${fmtDay(p.paidUntil)}. Не продлите — SI сам вернётся к вашей методологии.`}</div>
       ${p.renewalRequested ? '<div class="text-[11px] text-brand">Ждём, когда автор подтвердит оплату следующего месяца.</div>' : `
         <div class="space-y-1.5 pt-1">
@@ -547,10 +549,32 @@
     }
   }
 
+  // Отмена подписки через Whop: продлений больше не будет, шаблон работает до конца оплаченного месяца
+  async function cancelSubscription(pid) {
+    if (!window.confirm('Отменить подписку? Шаблон будет работать до конца оплаченного месяца, дальше SI вернётся к вашей методологии.')) return;
+    try {
+      await api().readyFunnels.cancelSubscription(pid);
+      refresh();
+      showToast('Подписка отменена');
+    } catch (err) {
+      showToast(SF.withErrorCode(err.message || 'Не получилось', err));
+    }
+  }
+
+  // Вернулся со страницы оплаты Whop — обновить страницу шаблона: доступ мог уже открыться
+  let refreshOnReturn = false;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && refreshOnReturn) {
+      refreshOnReturn = false;
+      refresh();
+    }
+  });
+
   // Оплата через SmartFlow: страница Whop (в Telegram — во внешнем браузере). Доступ откроется, когда Whop сообщит «оплачено»
   async function payOnline(funnelId) {
     try {
       const res = await api().readyFunnels.checkout(funnelId);
+      refreshOnReturn = true;
       const opened = SF.openLink(res.url);
       const f = cache[`one:${funnelId}`];
       if (f) f.onlineLink = opened ? null : res.url;
@@ -791,6 +815,7 @@
     submit,
     buy,
     payOnline,
+    cancelSubscription,
     decide,
     endPercent,
     apply,

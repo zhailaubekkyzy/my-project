@@ -127,10 +127,13 @@ async function create(userId) {
   const fee = expectedFeeMinor();
   let checkout = null;
   let period = null;
+  const productId = await adapter.createProduct({ accountId: account.provider_account_id, title: 'SmartFlow: проверка комиссии', metadata: { smartflow: KIND } });
   for (const days of BILLING_PERIODS) {
     try {
-      checkout = await adapter.createSubscriptionCheckout({
+      checkout = await adapter.createCheckout({
         accountId: account.provider_account_id,
+        productId,
+        recurring: true,
         title: 'SmartFlow: проверка комиссии',
         priceMinor: PRICE_MINOR,
         feeMinor: fee,
@@ -170,7 +173,7 @@ async function cancel(userId) {
       if (m) memberships.add(m);
     }
   }
-  for (const m of memberships) await adapter.cancelMembership(m);
+  for (const m of memberships) await adapter.cancelMembership(m, { atPeriodEnd: false, reason: 'SmartFlow: test subscription' });
   await db.run(`UPDATE payment_orders SET status = 'canceled', updated_at = ? WHERE id = ?`, [sqlNow(), order.id]);
   return { canceled: memberships.size };
 }

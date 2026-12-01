@@ -411,10 +411,10 @@ async function runReminders(now = new Date()) {
 async function reminderText(r) {
   const starts = r.starts_at ? toDate(r.starts_at) : null;
   const remind = toDate(r.remind_at);
-  const user = await db.get('SELECT tz_offset_minutes, lang, tg_lang FROM users WHERE id = ?', [r.user_id]);
+  const user = await db.get('SELECT tz_name, tz_offset_minutes, lang, tg_lang FROM users WHERE id = ?', [r.user_id]);
   const en = langOf(user) === 'en';
   if (r.kind !== 'plan' || !starts || starts - remind < 60000) return `⏰ ${en ? 'Reminder' : 'Напоминаю'}: ${r.text}`;
-  const local = localClock(starts, cleanOffset(user && user.tz_offset_minutes) ?? 0);
+  const local = localClock(starts, require('./tz-service').userOffset(user, starts) ?? 0);
   return `⏰ ${en ? 'Soon, at' : 'Скоро, в'} ${pad(local.getUTCHours())}:${pad(local.getUTCMinutes())}: ${r.text}`;
 }
 
