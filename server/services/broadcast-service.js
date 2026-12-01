@@ -9,7 +9,7 @@
 // Platform rules against spam (for every expert):
 //  - only clients who wrote at least once; never to those who refused or said "Не присылать рассылки";
 //  - at most 1 broadcast a day and 3 a week per SI-seller;
-//  - sent by the alarm clock in portions, only 9:00–21:00 by the client's time (unknown — Almaty, UTC+5);
+//  - sent by the alarm clock in portions, only 9:00–21:00 by the client's time (unknown — New York, tz-service.js);
 //  - a client who refused or opted out while a broadcast is going gets nothing.
 const crypto = require('crypto');
 const db = require('../db');
@@ -18,7 +18,6 @@ const telegramBot = require('./telegram-bot');
 const funnelService = require('./funnel-service');
 const businessService = require('./business-service');
 const analytics = require('./analytics-service');
-const config = require('../config');
 const { settingsOf } = require('./ai-settings');
 
 const MAX_TEXT = 1000;
@@ -284,15 +283,10 @@ async function cancel(project, broadcastId, member) {
 }
 
 /**
- * The client's local hour (by the phone's time zone; unknown — Almaty).
+ * The client's local hour: by the device's time zone (with summer time); unknown — New York (tz-service).
  */
 async function localHour(client, now) {
-  const external = String(client.external_client_id || '');
-  let offset = config.defaultTzOffset;
-  if (external.startsWith('usr_')) {
-    const user = await db.get('SELECT tz_offset_minutes FROM users WHERE id = ?', [external]);
-    if (user && Number.isFinite(Number(user.tz_offset_minutes)) && user.tz_offset_minutes !== null) offset = Number(user.tz_offset_minutes);
-  }
+  const offset = await require('./tz-service').offsetForUserId(String(client.external_client_id || ''), now);
   return new Date(now.getTime() + offset * 60000).getUTCHours();
 }
 

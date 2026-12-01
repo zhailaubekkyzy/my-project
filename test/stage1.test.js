@@ -5682,6 +5682,52 @@ async function runAllTests() {
     }
   });
 
+  await test('114. Часовой пояс: приложение сообщает его с каждым запросом, летнее время учитывается, неизвестен — Нью-Йорк', async () => {
+    const tz = require('../server/services/tz-service');
+    const config = require('../server/config');
+    const broadcastService = require('../server/services/broadcast-service');
+    // Summer and winter time are counted by the zone name
+    assert.strictEqual(tz.offsetAt('America/New_York', new Date('2026-01-15T12:00:00Z')), -300);
+    assert.strictEqual(tz.offsetAt('America/New_York', new Date('2026-07-01T12:00:00Z')), -240);
+    assert.strictEqual(tz.offsetAt('Asia/Tashkent', new Date('2026-07-01T12:00:00Z')), 300);
+    assert.strictEqual(tz.offsetAt('Mars/Base'), null);
+    assert.strictEqual(tz.validName('Europe/Moscow; DROP TABLE users'), false);
+
+    const token = await tokenFor({ id: 1140001, first_name: 'Клиент', last_name: 'Пояс' });
+    const userId = authService.verifySessionToken(token).userId;
+    const call = (headers) => fetch(baseUrl + '/api/me/pulse', { headers: { Authorization: `Bearer ${token}`, ...headers } });
+    // Any screen — the device's zone is remembered (before, only Buddy and booking a meeting did it)
+    assert.strictEqual((await call({ 'X-Time-Zone': 'America/Chicago', 'X-Tz-Offset': '-300' })).status, 200);
+    await new Promise(r => setTimeout(r, 50));
+    let row = await db.get('SELECT tz_name, tz_offset_minutes FROM users WHERE id = ?', [userId]);
+    assert.strictEqual(row.tz_name, 'America/Chicago');
+    assert.strictEqual(Number(row.tz_offset_minutes), tz.offsetAt('America/Chicago'));
+    // A broken name is ignored; the zone stays
+    await call({ 'X-Time-Zone': 'not a zone', 'X-Tz-Offset': '9999' });
+    await new Promise(r => setTimeout(r, 50));
+    row = await db.get('SELECT tz_name FROM users WHERE id = ?', [userId]);
+    assert.strictEqual(row.tz_name, 'America/Chicago');
+    // The browser may send the headers (CORS)
+    const pre = await fetch(baseUrl + '/api/me/pulse', { method: 'OPTIONS', headers: { Origin: 'https://app.techsmartflow.com', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization,x-time-zone,x-tz-offset' } });
+    assert(/x-time-zone/i.test(pre.headers.get('access-control-allow-headers') || ''), 'Allowed from the app');
+
+    // Broadcasts and «Клиент замолчал»: the client's own hour, with summer time
+    await db.run(`UPDATE users SET tz_name = 'America/New_York' WHERE id = ?`, [userId]);
+    tz.forget(userId);
+    assert.strictEqual(await broadcastService.localHour({ external_client_id: userId }, new Date('2026-07-01T13:00:00Z')), 9, 'Summer: UTC−4');
+    assert.strictEqual(await broadcastService.localHour({ external_client_id: userId }, new Date('2026-01-15T13:00:00Z')), 8, 'Winter: UTC−5');
+    // Unknown zone — New York (the main market), unless DEFAULT_TZ_OFFSET_MINUTES is set
+    const saved = config.defaultTzOffset;
+    try {
+      config.defaultTzOffset = null;
+      assert.strictEqual(await broadcastService.localHour({ external_client_id: 'tg_someone' }, new Date('2026-07-01T13:00:00Z')), 9);
+      config.defaultTzOffset = 180;
+      assert.strictEqual(await broadcastService.localHour({ external_client_id: 'tg_someone' }, new Date('2026-07-01T13:00:00Z')), 16);
+    } finally {
+      config.defaultTzOffset = saved;
+    }
+  });
+
   await new Promise(resolve => httpServer.close(resolve));
 
   console.log('\n------------------------------------------------------');

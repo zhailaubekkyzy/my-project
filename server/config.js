@@ -119,7 +119,10 @@ const config = {
   amplitudeRegion: /^us$/i.test((process.env.AMPLITUDE_REGION || '').trim()) ? 'us' : 'eu',
   // A client's time zone when the phone has not told it yet (minutes east of UTC; Almaty = 300).
   // Messages to clients (broadcasts, follow-ups) go only 9:00–21:00 by the client's time.
-  defaultTzOffset: Number.isFinite(parseInt(process.env.DEFAULT_TZ_OFFSET_MINUTES, 10)) ? parseInt(process.env.DEFAULT_TZ_OFFSET_MINUTES, 10) : 300,
+  // Пояс неизвестен — Нью-Йорк, главный рынок (решение владелицы 1 дек.), с летним временем; DEFAULT_TZ_NAME меняет пояс,
+  // DEFAULT_TZ_OFFSET_MINUTES — старый способ (одна цифра без летнего времени), если задан — главнее
+  defaultTzOffset: Number.isFinite(parseInt(process.env.DEFAULT_TZ_OFFSET_MINUTES, 10)) ? parseInt(process.env.DEFAULT_TZ_OFFSET_MINUTES, 10) : null,
+  defaultTzName: (process.env.DEFAULT_TZ_NAME || 'America/New_York').trim(),
 
   // Оплаты через платформу (Whop for Platforms, сначала песочница): server/services/payments/settings.js.
   // Без явного WHOP_ENV (sandbox / production) оплаты не запускаются; ручной режим работает всегда.

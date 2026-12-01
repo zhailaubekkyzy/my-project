@@ -57,7 +57,8 @@ app.use(cors({
   // https://smartflow.pages.dev. Unset → any origin (auth uses Bearer tokens, not cookies).
   origin: config.corsOrigins.length ? config.corsOrigins : '*',
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  // X-Time-Zone / X-Tz-Offset: the device's time zone with every request (server/services/tz-service.js)
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Time-Zone', 'X-Tz-Offset'],
   maxAge: 86400 // let browsers cache the preflight for a day
 }));
 // Slow answers go to the Railway logs: «[SmartFlow Slow] GET /api/chat 3200ms»
