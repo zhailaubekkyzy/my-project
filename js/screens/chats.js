@@ -628,7 +628,17 @@
     }
   };
 
-  function renderChat(state, slug) {
+  // Живой лендинг: перед первым сообщением со страницы — «Перенесено со страницы <Имя>» (docs/LIVE-LANDING.md, 6.5)
+  function landingDivider(consultant) {
+    const who = (consultant && consultant.author && consultant.author.name) || (consultant && consultant.name) || '';
+    return `<div class="flex justify-center"><span class="px-3 py-1 rounded-full text-[11px] font-semibold" style="background:var(--ds-teal-tint);color:var(--ds-teal-tint-ink)">Перенесено со страницы <span data-no-tr>${SF.esc(who)}</span></span></div>`;
+  }
+  function withLandingDivider(messages, consultant, slug) {
+    const first = messages.findIndex(m => m.landingKind);
+    return messages.map((m, i) => (i === first ? landingDivider(consultant) : '') + bubble(m, consultant, slug)).join('');
+  }
+
+  function renderChat(state, slug, route = {}) {
     if (!SF.data.signedIn()) {
       return SF.emptyState('assistant', 'Войдите в SmartFlow', 'Переписка с SI-продавцом доступна после входа.');
     }
@@ -641,6 +651,7 @@
     const messages = thread ? thread.messages : [];
 
     return `
+      ${route.fromLanding ? `<button type="button" onclick="SF.actions.backToLanding('${SF.js(slug)}')" class="self-start text-xs font-semibold text-muted flex items-center gap-1"><i data-lucide="chevron-left" class="w-4 h-4"></i>Вернуться на страницу</button>` : ''}
       ${buyBanner(state, slug, consultant, messages)}
       ${thread && thread.demo ? `<div class="mx-1 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/50 text-[11px] text-ink leading-snug"><b class="text-amber-500">Пример: ${SF.esc(thread.demo.title)}.</b> Проверка шаблона — SI отвечает так, будто его купил этот бизнес. Это не настоящий клиент и не настоящие цифры.</div>` : ''}
       ${altOffers(slug, thread)}
@@ -665,7 +676,7 @@
         </div>` : ''}
 
       <div class="glass-card-3d p-3 flex flex-col space-y-2.5 chat-fill overflow-y-auto" id="chat-scroll">
-        ${messages.map(m => bubble(m, consultant, slug)).join('')}
+        ${withLandingDivider(messages, consultant, slug)}
         <div id="si-typing" class="${messages.length ? 'hidden' : ''} flex items-end gap-1.5">
           <img src="${SF.photoSrc(consultant?.photoUrl, SF.MASCOTS.consultant)}" alt="" class="mascot-avatar object-cover" />
           <div class="typing-dots"><span class="text-[10px] text-muted font-medium mr-1.5">печатает</span><div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div></div>
@@ -757,6 +768,22 @@
     } catch (err) {
       started[slug] = false;
     }
+  }
+
+  // Кнопка блока «Запись» живого лендинга после входа (6.6): запись — окно записи этого чата; остальное — текст
+  // кнопки первым сообщением клиента (дальше — как в обычном чате: оплата, «Купить», вопросы)
+  function landingCta(route, slug) {
+    const kind = route.landingCta;
+    const label = String(route.landingCtaLabel || '').trim();
+    SF.patch({ landingCta: null });
+    if (kind === 'book') { SF.actions.openBooking(slug); return; }
+    if (!label) return;
+    setTimeout(() => {
+      const input = document.querySelector('[data-keep="chat-input"]');
+      if (!input || !input.form) return;
+      input.value = label;
+      SF.actions.sendChat({ preventDefault() {}, target: input.form }, slug);
+    }, 300);
   }
 
   SF.actions.openChat = (slug, { entry } = {}) => {
@@ -1120,7 +1147,7 @@
       if (SF.groups.owns(route.screen)) return SF.groups.render(route, state);
       if (route.screen === 'person') return renderPerson(state, route.id);
       if (route.screen !== 'chat') return renderList(state);
-      return route.slug === ASSISTANT ? renderAssistant(state) : renderChat(state, route.slug);
+      return route.slug === ASSISTANT ? renderAssistant(state) : renderChat(state, route.slug, route);
     },
     afterRender(route, state) {
       if (SF.groups.owns(route.screen)) {
@@ -1156,7 +1183,8 @@
       SF.data.chatMessages(slug);
       SF.data.myReview(slug);
       const thread = state.remote.messages[slug];
-      if (thread && !thread.messages.length) startChat(slug);
+      if (route.landingCta) landingCta(route, slug);
+      else if (thread && !thread.messages.length) startChat(slug);
       const chat = (state.remote.chats || []).find(c => c.slug === slug);
       if (chat) store().markChatSeen(slug, chat.lastActivity);
       SF.data.poll(`chat:${slug}`, () => {

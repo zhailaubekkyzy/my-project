@@ -15,7 +15,8 @@
     "build:icons": "node scripts/build-icons.js",
     "build:legal": "node scripts/build-legal.js",
     "build": "npm run build:icons && npm run build:css && npm run build:legal",
-    "build:pages": "npm run build && node scripts/build-pages.js"
+    "build:pages": "npm run build && node scripts/build-pages.js",
+    "test:landing": "node test/landing.e2e.js"
   },
   "keywords": [],
   "author": "",
@@ -36,6 +37,7 @@
   },
   "devDependencies": {
     "lucide": "1.51.0",
+    "playwright": "1.63.0",
     "tailwindcss": "3.4.19"
   },
   "engines": {

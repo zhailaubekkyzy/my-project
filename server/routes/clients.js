@@ -19,8 +19,11 @@ function toClientCard(c, role) {
     tags: projectService.safeJsonParse(c.tags, []),
     qualification_answers: projectService.safeJsonParse(c.qualification_answers, {}),
     si_paused: chatService.isSiPaused(c),
-    responsible_name: c.responsible_name || null
+    responsible_name: c.responsible_name || null,
+    // Живой лендинг: на каком блоке страницы человек остановился (самый дальний, который он видел)
+    landing_stop: c.landing_stop_block ? landingStopName(c.landing_stop_block) : null
   };
+  delete card.landing_stop_block;
   delete card.responsible_profile;
   if (c.responsible_profile) {
     const custom = (projectService.safeJsonParse(c.responsible_profile).displayName || '').trim();
@@ -30,8 +33,13 @@ function toClientCard(c, role) {
   return card;
 }
 
-const CLIENT_SELECT = `SELECT c.*, u.display_name AS responsible_name, u.profile AS responsible_profile
-  FROM clients c LEFT JOIN users u ON u.id = c.responsible_user_id`;
+const CLIENT_SELECT = `SELECT c.*, u.display_name AS responsible_name, u.profile AS responsible_profile, lp.max_block AS landing_stop_block
+  FROM clients c LEFT JOIN users u ON u.id = c.responsible_user_id
+  LEFT JOIN landing_progress lp ON lp.project_id = c.project_id AND lp.user_id = c.external_client_id`;
+const landingStopName = (blockId) => {
+  const names = require('../services/landing-service').TRACK_NAMES;
+  return names[String(blockId).replace(/-\d+$/, '')] || null;
+};
 
 const memberOf = (req) => ({ userId: req.user.userId, role: req.projectRole === 'assistant' ? 'assistant' : 'owner' });
 
@@ -183,7 +191,7 @@ router.post('/:clientId/receipts/:receiptId', requireProjectPermission('conversa
 router.get('/inquiries/list', requireProjectPermission('conversations:read'), async (req, res, next) => {
   try {
     const inquiries = await db.all(
-      `SELECT di.*, CASE WHEN c.responsible_type = 'human' THEN 1 ELSE 0 END AS si_paused
+      `SELECT di.*, CASE WHEN c.responsible_type = 'human' THEN 1 ELSE 0 END AS si_paused, c.entry AS client_entry
        FROM direct_inquiries di LEFT JOIN clients c ON c.id = di.client_id
        WHERE di.project_id = ? ORDER BY di.created_at DESC`,
       [req.project.id]

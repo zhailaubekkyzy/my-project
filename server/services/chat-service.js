@@ -91,7 +91,8 @@ async function leadForUser(project, userId, { create = true, entry = null } = {}
   });
   // The link with a source this person opened for THIS SI-seller (first one) gets the client
   const sourceLink = await require('./partner-service').attributeClient(project, lead, userId);
-  lead.entry = ownTest ? 'self' : sourceLink ? 'source' : (ENTRIES.includes(entry) ? entry : 'link');
+  // entry 'self' — проверка людьми бизнеса (помощник на лендинге «Посмотреть как клиент»): в цифры не идёт
+  lead.entry = ownTest || entry === 'self' ? 'self' : sourceLink ? 'source' : (ENTRIES.includes(entry) ? entry : 'link');
   await db.run('UPDATE clients SET entry = ? WHERE id = ? AND entry IS NULL', [lead.entry, lead.id]);
   return lead;
 }
