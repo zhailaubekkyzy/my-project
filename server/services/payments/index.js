@@ -117,3 +117,4 @@ module.exports = {
 // Шаг 3: что делать по вебхукам (оплачено, возврат, спор) и что можно купить через Whop
 require('./events').register(module.exports);
 require('./subjects/ready-funnel').register();
+require('./subjects/community').register();

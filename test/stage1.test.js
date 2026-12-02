@@ -6325,6 +6325,137 @@ async function runAllTests() {
     config.features = savedFeatures;
   });
 
+  // ---------- Оплаты через Whop, шаг 3б: платное сообщество ----------
+  let shop3b = null;
+  await test('125. Платное сообщество через SmartFlow: цена в $, политика возврата, срок; страница оплаты на подаккаунте автора', async () => {
+    const w = await whopSetup();
+    try {
+      const author = await tokenFor({ id: 1150001, first_name: 'Автор', last_name: 'Сообщества' });
+      const authorId = authService.verifySessionToken(author).userId;
+      const member = await tokenFor({ id: 1150002, first_name: 'Участник', last_name: 'Платный' });
+      const prof = (await api('GET', '/api/me/profile', author)).body.user.profile;
+      await api('PUT', '/api/me/profile', author, { ...prof, businessAgreedAt: new Date().toISOString() });
+      const base = { name: 'Клуб по подписке', joinMode: 'paid', priceType: 'monthly', priceLabel: '' };
+      const post = (body) => api('POST', '/api/communities', author, body);
+
+      // No ready payouts: without the own link — no
+      let res = await post({ ...base, priceAmount: '19', refundPolicy: '7 дней' });
+      assert.strictEqual(res.status, 400);
+      assert.strictEqual(res.body.code, 'NO_PAYMENT_URL');
+      await db.run(`INSERT INTO payment_accounts (id, user_id, provider, provider_env, provider_account_id, status) VALUES ('pac_3b_author', ?, 'whop', 'sandbox', 'biz_author_3b', 'ready')`, [authorId]);
+      assert.strictEqual((await post({ ...base, priceAmount: '19' })).body.code, 'NO_REFUND_POLICY');
+      assert.strictEqual((await post({ ...base, priceAmount: 'много', refundPolicy: '7 дней' })).body.code, 'BAD_PRICE');
+      assert.strictEqual((await post({ ...base, priceType: 'once', priceAmount: '50', refundPolicy: '7 дней', accessDays: '0' })).body.code, 'BAD_DAYS');
+      res = await post({ ...base, priceAmount: '19', refundPolicy: 'Возврат в течение 7 дней' });
+      assert.strictEqual(res.status, 201, JSON.stringify(res.body));
+      const monthlyId = res.body.communityId;
+      res = await post({ ...base, name: 'Разовый курс', priceType: 'once', priceAmount: '50', refundPolicy: 'Без возврата после доступа', accessDays: '90' });
+      assert.strictEqual(res.status, 201, JSON.stringify(res.body));
+      const onceId = res.body.communityId;
+      res = await post({ ...base, name: 'Навсегда', priceType: 'once', priceAmount: '30', refundPolicy: '3 дня' });
+      const foreverId = res.body.communityId;
+
+      // The buyer sees the payment window; the card shows the dollars
+      let page = (await api('GET', `/api/communities/${monthlyId}`, member)).body;
+      assert.strictEqual(page.priceLabel, '$19 / мес');
+      assert.deepStrictEqual(page.online, { priceMinor: 1900, currency: 'usd', priceLabel: '$19 / мес', refundPolicy: 'Возврат в течение 7 дней', recurring: true, accessDays: null });
+      page = (await api('GET', `/api/communities/${onceId}`, member)).body;
+      assert.strictEqual(page.online.recurring, false);
+      assert.strictEqual(page.online.accessDays, 90);
+      assert.strictEqual((await api('GET', `/api/communities/${foreverId}`, member)).body.online.accessDays, null, 'No term — forever');
+      // The owner's own view keeps the settings for editing
+      const own = (await api('GET', `/api/communities/${onceId}`, author)).body;
+      assert.strictEqual(own.priceMinor, 5000);
+      assert.strictEqual(own.accessDays, 90);
+
+      assert.strictEqual((await api('POST', `/api/communities/${monthlyId}/checkout`, author)).body.code, 'OWN');
+      res = await api('POST', `/api/communities/${monthlyId}/checkout`, member);
+      assert.strictEqual(res.status, 201, JSON.stringify(res.body));
+      const ch = w.calls.filter(c => c.path === '/checkout_configurations').pop();
+      assert.strictEqual(ch.body.variant.account_id, 'biz_author_3b', 'Direct charge to the author');
+      assert.strictEqual(ch.body.variant.billing_type, 'renewal');
+      assert.strictEqual(ch.body.variant.initial_price, 19);
+      assert.strictEqual(ch.body.variant.application_fee_amount, 0.19, 'SmartFlow 1%');
+      const orderMonthly = res.body.orderId;
+      res = await api('POST', `/api/communities/${onceId}/checkout`, member);
+      const ch2 = w.calls.filter(c => c.path === '/checkout_configurations').pop();
+      assert.strictEqual(ch2.body.variant.billing_type, 'one_time');
+      assert.strictEqual(ch2.body.variant.billing_period, undefined);
+      assert.strictEqual(Number((await db.get('SELECT access_days FROM payment_orders WHERE id = ?', [res.body.orderId])).access_days), 90);
+      // Nothing is open before Whop says «paid»
+      assert.strictEqual((await api('GET', `/api/communities/${monthlyId}`, member)).body.me.access, false);
+      shop3b = { author, authorId, member, memberId: authService.verifySessionToken(member).userId, monthlyId, onceId, foreverId, orderMonthly, orderOnce: res.body.orderId };
+    } finally {
+      w.restore();
+    }
+  });
+
+  await test('126. Сообщество: «оплачено» открывает доступ сам, разовый срок кончается, подписку можно отменить, возврат закрывает доступ', async () => {
+    assert(shop3b, 'test 115 made the orders');
+    const w = await whopSetup();
+    try {
+      const { member, memberId, authorId, monthlyId, onceId, foreverId, orderMonthly, orderOnce } = shop3b;
+      w.state.fees.pay_3b_m = appFee('0.19');
+      await whopHook('payment.succeeded', { id: 'pay_3b_m', status: 'paid', billing_reason: 'subscription_create', total: { amount: '19.00', decimals: 2 }, membership_id: 'mem_3b', metadata: { smartflow_order: orderMonthly } }, 'msg_3b_1');
+      let page = (await api('GET', `/api/communities/${monthlyId}`, member)).body;
+      assert.strictEqual(page.me.access, true, 'Inside without the author confirming');
+      assert.strictEqual(page.me.online, true);
+      assert.strictEqual(page.me.subscription, true);
+      assert.strictEqual((await api('GET', `/api/communities/${monthlyId}/feed`, member)).status, 200);
+      assert.strictEqual((await api('POST', `/api/communities/${monthlyId}/checkout`, member)).body.code, 'ALREADY');
+      const toldAuthor = await db.get(`SELECT id FROM notifications WHERE user_id = ? AND text LIKE '%Новый участник оплатил%'`, [authorId]);
+      assert(!toldAuthor, 'Communities notify on the phone only, not at Buddy');
+
+      // One-time with a term: open, then the term ends
+      w.state.fees.pay_3b_o = appFee('0.50');
+      await whopHook('payment.succeeded', { id: 'pay_3b_o', status: 'paid', billing_reason: 'one_time', total: { amount: '50.00', decimals: 2 }, metadata: { smartflow_order: orderOnce } }, 'msg_3b_2');
+      const toDate = require('../server/services/payments/checkout').toDate;
+      let mOnce = await db.get('SELECT * FROM community_members WHERE community_id = ? AND user_id = ?', [onceId, memberId]);
+      const days = (toDate(mOnce.paid_until) - Date.now()) / 86400000;
+      assert(days > 89 && days < 91, `90 days (${days})`);
+      assert.strictEqual((await api('GET', `/api/communities/${onceId}`, member)).body.me.access, true);
+      await db.run(`UPDATE community_members SET paid_until = '2020-01-01 00:00:00' WHERE community_id = ? AND user_id = ?`, [onceId, memberId]);
+      page = (await api('GET', `/api/communities/${onceId}`, member)).body;
+      assert.strictEqual(page.me.access, false, 'The term is over');
+      assert(page.online, 'Can pay again');
+
+      // One-time without a term: forever
+      const start = await api('POST', `/api/communities/${foreverId}/checkout`, member);
+      w.state.fees.pay_3b_f = appFee('0.30');
+      await whopHook('payment.succeeded', { id: 'pay_3b_f', status: 'paid', billing_reason: 'one_time', total: { amount: '30.00', decimals: 2 }, metadata: { smartflow_order: start.body.orderId } }, 'msg_3b_3');
+      const mF = await db.get('SELECT paid_until FROM community_members WHERE community_id = ? AND user_id = ?', [foreverId, memberId]);
+      assert.strictEqual(mF.paid_until, null);
+      assert.strictEqual((await api('GET', `/api/communities/${foreverId}`, member)).body.me.access, true);
+
+      // The member cancels the subscription: no renewals, access to the end of the month
+      const fetchBefore = global.fetch;
+      const cancels = [];
+      global.fetch = async (url, options = {}) => {
+        if (/\/memberships\/[^/]+\/cancel$/.test(String(url))) { cancels.push(JSON.parse(options.body)); return new Response('{}', { status: 200 }); }
+        return fetchBefore(url, options);
+      };
+      try {
+        const res = await api('POST', `/api/communities/${monthlyId}/cancel-subscription`, member);
+        assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+        assert.strictEqual(res.body.me.subscriptionCanceled, true);
+        assert.strictEqual(res.body.me.access, true);
+        assert.strictEqual(cancels[0].cancel_at_period_end, true);
+      } finally {
+        global.fetch = fetchBefore;
+      }
+
+      // A full refund: access closes by itself
+      w.state.payments.pay_3b_m = { id: 'pay_3b_m', refunded_amount: { amount: '19.00', decimals: 2 } };
+      await whopHook('refund.updated', { id: 'rf_3b', status: 'succeeded', payment_id: 'pay_3b_m' }, 'msg_3b_4');
+      const mM = await db.get('SELECT status, decline_reason FROM community_members WHERE community_id = ? AND user_id = ?', [monthlyId, memberId]);
+      assert.strictEqual(mM.status, 'removed');
+      assert(mM.decline_reason.includes('Возврат'));
+      assert.strictEqual((await api('GET', `/api/communities/${monthlyId}`, member)).body.me.access, false);
+    } finally {
+      w.restore();
+    }
+  });
+
   await new Promise(resolve => httpServer.close(resolve));
 
   console.log('\n------------------------------------------------------');
