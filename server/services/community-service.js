@@ -94,6 +94,10 @@ function hasAccess(c, m) {
     const until = toIso(m.paid_until);
     return Boolean(until && until > new Date().toISOString());
   }
+  // Разовая оплата через SmartFlow со сроком (access_days): после срока доступа нет; без срока — навсегда
+  if (c.join_mode === 'paid' && m.payment_order_id && m.paid_until) {
+    return toIso(m.paid_until) > new Date().toISOString();
+  }
   return true;
 }
 
@@ -144,18 +148,49 @@ function cleanSettings(input = {}, { partial = false } = {}) {
       out.price_type = input.priceType === 'monthly' ? 'monthly' : 'once';
       out.price_label = cleanLine(input.priceLabel, 60);
       out.payment_url = profileService.cleanUrl(input.paymentUrl);
-      if (!out.price_label) throw new CommunityError('Напишите цену, например «5 000 ₸ в месяц»', 400, 'NO_PRICE');
-      if (!out.payment_url) throw new CommunityError('Добавьте ссылку на оплату (начинается с https://)', 400, 'NO_PAYMENT_URL');
+      // Оплата через SmartFlow (Whop, шаг 3б): цена в долларах, политика возврата; разово — срок доступа в днях (пусто — навсегда)
+      const checkout = require('./payments/checkout');
+      try {
+        out.price_minor = checkout.parsePrice(input.priceAmount);
+      } catch (err) {
+        throw new CommunityError(err.message, 400, 'BAD_PRICE');
+      }
+      out.currency = out.price_minor ? checkout.CURRENCY : null;
+      out.refund_policy = out.price_minor ? clean(input.refundPolicy, 1000) || null : null;
+      if (out.price_minor && !out.refund_policy) throw new CommunityError('Напишите политику возврата — покупатель увидит её перед оплатой', 400, 'NO_REFUND_POLICY');
+      const days = String(input.accessDays == null ? '' : input.accessDays).trim();
+      if (out.price_type === 'once' && days) {
+        const n = parseInt(days, 10);
+        if (!/^\d{1,4}$/.test(days) || n < 1 || n > 3650) throw new CommunityError('Срок доступа — число дней от 1 до 3650 (пусто — навсегда)', 400, 'BAD_DAYS');
+        out.access_days = n;
+      } else {
+        out.access_days = null;
+      }
+      if (out.price_minor && !out.price_label) out.price_label = checkout.priceLabel(out.price_minor, out.price_type === 'monthly');
+      if (!out.price_label) throw new CommunityError('Напишите цену, например «$29 в месяц»', 400, 'NO_PRICE');
+      // Без ссылки — только при оплате через SmartFlow (проверяется в create / update: нужны готовые выплаты)
+      if (!out.payment_url && !out.price_minor) throw new CommunityError('Добавьте ссылку на оплату (начинается с https://)', 400, 'NO_PAYMENT_URL');
     } else {
       out.price_type = null;
       out.price_label = null;
       out.payment_url = null;
+      out.price_minor = null;
+      out.currency = null;
+      out.refund_policy = null;
+      out.access_days = null;
     }
   }
   if (out.join_mode === 'request' && has('questions') && out.questions === '[]') {
     throw new CommunityError('Для входа по заявке нужен хотя бы один вопрос', 400, 'NO_QUESTIONS');
   }
   return out;
+}
+
+// Платно без своей ссылки — только если автор принимает оплату через SmartFlow (флаг + выплаты «готово»)
+async function checkPayment(ownerId, s) {
+  if (s.join_mode !== 'paid' || s.payment_url) return;
+  if (s.price_minor && await require('./payments/checkout').canSell(ownerId)) return;
+  throw new CommunityError('Добавьте ссылку на оплату (начинается с https://) или подключите выплаты в Офисе', 400, 'NO_PAYMENT_URL');
 }
 
 async function isBusiness(userId) {
@@ -170,14 +205,15 @@ async function isBusiness(userId) {
 async function create(meId, input) {
   if (!await isBusiness(meId)) throw new CommunityError('Сообщества создаёт бизнес-профиль: включите его в Профиле', 403, 'NOT_BUSINESS');
   const s = cleanSettings({ joinMode: 'free', questions: [], categories: [], ...input });
+  await checkPayment(meId, s);
   const today = await db.get('SELECT COUNT(*) AS n FROM communities WHERE owner_id = ? AND created_at >= ?', [meId, daysAgo(1)]);
   if (Number(today.n) >= NEW_PER_DAY) throw new CommunityError('Сегодня вы уже создали достаточно сообществ — продолжите завтра 🙂', 429, 'LIMIT');
   const id = newId('com');
   const now = sqlTime();
   await db.run(
-    `INSERT INTO communities (id, owner_id, name, about, rules, visibility, join_mode, price_type, price_label, payment_url, questions, posting, categories, changed_at, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, meId, s.name, s.about || '', s.rules || '', s.visibility, s.join_mode, s.price_type, s.price_label, s.payment_url, s.questions, s.posting, s.categories, now, now, now]
+    `INSERT INTO communities (id, owner_id, name, about, rules, visibility, join_mode, price_type, price_label, payment_url, price_minor, currency, refund_policy, access_days, questions, posting, categories, changed_at, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, meId, s.name, s.about || '', s.rules || '', s.visibility, s.join_mode, s.price_type, s.price_label, s.payment_url, s.price_minor || null, s.currency || null, s.refund_policy || null, s.access_days || null, s.questions, s.posting, s.categories, now, now, now]
   );
   await db.run(
     `INSERT INTO community_members (community_id, user_id, role, status, joined_at, read_at, last_active_at, created_at) VALUES (?, ?, 'owner', 'active', ?, ?, ?, ?)`,
@@ -190,6 +226,7 @@ async function create(meId, input) {
 async function update(meId, communityId, input) {
   const { c } = await requireOwner(meId, communityId);
   const s = cleanSettings(input, { partial: true });
+  if (s.join_mode) await checkPayment(meId, s);
   // Request mode needs questions (the saved ones count when not changed)
   if ((s.join_mode || c.join_mode) === 'request' && parseJson(s.questions || c.questions, []).length === 0) {
     throw new CommunityError('Для входа по заявке нужен хотя бы один вопрос', 400, 'NO_QUESTIONS');
@@ -233,7 +270,7 @@ function card(c, owner, n) {
     visibility: c.visibility,
     joinMode: c.join_mode,
     priceType: c.price_type,
-    priceLabel: c.price_label,
+    priceLabel: c.price_minor && c.join_mode === 'paid' ? require('./payments/checkout').priceLabel(Number(c.price_minor), c.price_type === 'monthly') : c.price_label,
     memberCount: n.members,
     postCount: n.posts
   };
@@ -323,6 +360,19 @@ async function view(meId, communityId) {
   } : { role: null, status: null, access: false, canPost: false };
   // The payment link: to whoever is about to pay (and the owner)
   v.paymentUrl = c.join_mode === 'paid' ? c.payment_url : null;
+  // Оплата через SmartFlow (Whop): окно оплаты — цена, политика возврата; участник по оплате — подписка продлевается сама
+  v.online = await require('./payments/subjects/community').onlineOffer(c);
+  if (m && m.payment_order_id) {
+    const o = await db.get('SELECT status, recurring FROM payment_orders WHERE id = ?', [m.payment_order_id]);
+    v.me.online = true;
+    v.me.subscription = Boolean(o && Number(o.recurring) === 1);
+    v.me.subscriptionCanceled = Boolean(o && o.status === 'canceled');
+  }
+  if (m && m.role === 'owner') {
+    v.priceMinor = c.price_minor ? Number(c.price_minor) : null;
+    v.refundPolicy = c.refund_policy || '';
+    v.accessDays = c.access_days ? Number(c.access_days) : null;
+  }
   if (isStaff(m)) {
     v.waiting = await waitingCount(c.id);
     if (m.role === 'owner') v.stats = await stats(c.id);

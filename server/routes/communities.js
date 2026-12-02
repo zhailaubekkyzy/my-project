@@ -48,6 +48,29 @@ router.post('/:id/join', handle((req) => communityService.join(me(req), req.para
 router.post('/:id/renew', handle((req) => communityService.renew(me(req), req.params.id, body(req).note)));
 router.post('/:id/leave', handle((req) => communityService.leave(me(req), req.params.id)));
 
+/**
+ * Оплата через SmartFlow (Whop, шаг 3б): POST /:id/checkout → { url } страница оплаты Whop;
+ * POST /:id/cancel-subscription — участник отменяет подписку сам (доступ до конца оплаченного месяца).
+ */
+router.post('/:id/checkout', async (req, res, next) => {
+  try {
+    res.status(201).json(await require('../services/payments/checkout').start({ subjectType: 'community', subjectId: req.params.id, buyerId: me(req) }));
+  } catch (err) {
+    require('./payments').sendPaymentError(req, res, next, err);
+  }
+});
+router.post('/:id/cancel-subscription', async (req, res, next) => {
+  try {
+    const db = require('../db');
+    const m = await db.get('SELECT payment_order_id FROM community_members WHERE community_id = ? AND user_id = ?', [req.params.id, me(req)]);
+    if (!m || !m.payment_order_id) return res.status(404).json({ error: 'not_found', code: 'NOT_FOUND', message: 'Подписка не найдена' });
+    await require('../services/payments/checkout').cancelSubscription(m.payment_order_id, me(req));
+    res.json(await communityService.view(me(req), req.params.id));
+  } catch (err) {
+    require('./payments').sendPaymentError(req, res, next, err);
+  }
+});
+
 /** The owner / moderators: requests and payments waiting; accept or decline */
 router.get('/:id/waiting', handle((req) => communityService.waiting(me(req), req.params.id)));
 router.post('/:id/waiting/:userId', handle((req) => communityService.decide(me(req), req.params.id, req.params.userId, body(req).accept === true, body(req).reason)));

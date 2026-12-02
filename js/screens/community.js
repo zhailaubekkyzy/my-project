@@ -176,9 +176,16 @@
               <label class="flex items-center gap-1.5 p-2 rounded-xl border border-line bg-card"><input type="radio" name="priceType" value="once" ${v.priceType !== 'monthly' ? 'checked' : ''} class="accent-[#0d9488]" />Разово</label>
               <label class="flex items-center gap-1.5 p-2 rounded-xl border border-line bg-card"><input type="radio" name="priceType" value="monthly" ${v.priceType === 'monthly' ? 'checked' : ''} class="accent-[#0d9488]" />Каждый месяц</label>
             </div>
-            <input name="priceLabel" maxlength="60" value="${SF.esc(v.priceLabel || '')}" placeholder="Цена, например «5 000 ₸ в месяц»" class="${field}" />
-            <input name="paymentUrl" maxlength="300" value="${SF.esc(v.paymentUrl || '')}" placeholder="Ссылка на оплату (https://…)" class="${field}" />
-            <div class="text-[10px] text-faint leading-snug">Деньги идут вам напрямую. Человек пишет, как оплатил, вы подтверждаете — и он внутри. «Каждый месяц»: доступ на 30 дней, продление так же.</div>
+            ${SF.feature('payments_whop') ? `
+              <div class="p-2.5 rounded-xl bg-sunken border border-line space-y-1.5">
+                ${SF.sectionTitle('credit-card', 'Оплата через SmartFlow', '', 'Участник платит картой на странице Whop и сразу внутри — подтверждать не нужно. «Каждый месяц» продлевается сам. Деньги приходят на ваш счёт Whop, SmartFlow удерживает 1%. Нужны подключённые выплаты: Офис → «Выплаты». Тогда своя ссылка на оплату не обязательна.')}
+                <input name="priceAmount" maxlength="9" inputmode="decimal" value="${v.priceMinor ? SF.esc(String(v.priceMinor / 100)) : ''}" placeholder="Цена, $ (например 29)" class="${field}" />
+                <input name="accessDays" maxlength="4" inputmode="numeric" value="${v.accessDays ? SF.esc(String(v.accessDays)) : ''}" placeholder="Разово: доступ на сколько дней (пусто — навсегда)" class="${field}" />
+                <textarea name="refundPolicy" rows="2" maxlength="1000" placeholder="Политика возврата: например, возврат в течение 7 дней" class="${field}">${SF.esc(v.refundPolicy || '')}</textarea>
+              </div>` : ''}
+            <input name="priceLabel" maxlength="60" value="${SF.esc(v.priceLabel || '')}" placeholder="${SF.feature('payments_whop') ? 'Подпись цены (если без SmartFlow)' : 'Цена, например «$29 в месяц»'}" class="${field}" />
+            <input name="paymentUrl" maxlength="300" value="${SF.esc(v.paymentUrl || '')}" placeholder="${SF.feature('payments_whop') ? 'Ваша ссылка на оплату (если без SmartFlow)' : 'Ссылка на оплату (https://…)'}" class="${field}" />
+            <div class="text-[10px] text-faint leading-snug">По своей ссылке: деньги идут вам напрямую, человек пишет, как оплатил, вы подтверждаете — и он внутри. «Каждый месяц»: доступ на 30 дней, продление так же.</div>
           </div>
         </div>
 
@@ -225,6 +232,9 @@
       priceType: f.priceType.value,
       priceLabel: f.priceLabel.value,
       paymentUrl: f.paymentUrl.value.trim(),
+      priceAmount: f.priceAmount ? f.priceAmount.value.trim() : '',
+      accessDays: f.accessDays ? f.accessDays.value.trim() : '',
+      refundPolicy: f.refundPolicy ? f.refundPolicy.value : '',
       posting: f.posting.value
     };
     busy = true;
@@ -288,6 +298,25 @@
           <button type="submit" class="w-full py-2.5 rounded-xl btn-3d-tiffany text-xs">Отправить заявку</button>
         </form>`;
     }
+    // Paid through SmartFlow (Whop): the payment window; access opens by itself once Whop says «paid»
+    if (c.online && me.status !== 'paying') {
+      const o = c.online;
+      const inTelegram = Boolean(window.Telegram?.WebApp?.initData);
+      const term = o.recurring ? 'Подписка продлевается сама каждый месяц, отменить можно в любой момент.' : (o.accessDays ? `Доступ на ${o.accessDays} дн.` : 'Доступ навсегда.');
+      return `
+        <div class="glass-card-3d p-3.5 space-y-2 text-xs">
+          <div class="flex items-center justify-between gap-2"><span class="font-bold text-ink">${me.status === 'active' && !me.access ? 'Доступ закончился' : 'Платное сообщество'}</span><span class="font-bold text-brand" data-no-tr>${SF.esc(o.priceLabel)}</span></div>
+          ${declined}
+          <div class="text-ink-2 leading-snug"><span>Продавец:</span> <b data-no-tr>${SF.esc((c.owner && c.owner.displayName) || '')}</b>. <span>Услугу оказывает продавец. SmartFlow — платформа.</span></div>
+          <div class="p-2.5 rounded-xl bg-sunken border border-line space-y-1">
+            <div class="font-semibold text-ink-2">Политика возврата</div>
+            <div class="text-ink-2 leading-snug whitespace-pre-line" data-no-tr>${SF.esc(o.refundPolicy)}</div>
+          </div>
+          <div class="text-[11px] text-muted leading-snug"><span>Оплата картой на странице Whop.</span> <span>${term}</span></div>
+          <button type="button" onclick="SF.actions.payCommunityOnline('${SF.js(c.id)}')" class="w-full py-3 rounded-xl btn-3d-tiffany text-sm flex items-center justify-center gap-1.5"><i data-lucide="external-link" class="w-4 h-4"></i>${inTelegram ? 'Оплатить на сайте' : 'Оплатить'}</button>
+          ${onlineLinks[c.id] ? `<button type="button" onclick="SF.openLink('${SF.js(onlineLinks[c.id])}')" class="w-full py-2 rounded-xl btn-3d-dark text-xs">Открыть страницу оплаты</button>` : ''}
+        </div>`;
+    }
     // Paid
     if (me.status === 'paying') return '<div class="p-3 rounded-2xl bg-card border border-[#81D8D0] text-xs text-ink-2">Ждём, когда автор подтвердит оплату — мы сообщим вам.</div>';
     const ended = me.status === 'active' && !me.access;
@@ -319,6 +348,31 @@
     const answers = (c ? c.questions : []).map((q, i) => (e.target[`a${i}`] ? e.target[`a${i}`].value : ''));
     afterJoin(id, await call('POST', `/${encodeURIComponent(id)}/join`, { answers }, 'Заявка отправлена'));
   };
+  // Оплата через SmartFlow: страница Whop (в Telegram — во внешнем браузере); вернулся — сообщество обновится само
+  const onlineLinks = {};
+  let reloadOnReturn = null;
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && reloadOnReturn) {
+      const id = reloadOnReturn;
+      reloadOnReturn = null;
+      reloadCommunity(id);
+    }
+  });
+  SF.actions.payCommunityOnline = async (id) => {
+    const res = await call('POST', `/${encodeURIComponent(id)}/checkout`, {});
+    if (!res || !res.url) return;
+    reloadOnReturn = id;
+    const opened = SF.openLink(res.url);
+    onlineLinks[id] = opened ? null : res.url;
+    showToast(opened ? 'Оплатите на странице Whop — доступ откроется сам, как только оплата пройдёт' : 'Откройте страницу оплаты кнопкой ниже');
+    store().notify();
+  };
+  SF.actions.cancelCommunitySubscription = async (id) => {
+    if (!window.confirm('Отменить подписку? Доступ останется до конца оплаченного месяца.')) return;
+    const res = await call('POST', `/${encodeURIComponent(id)}/cancel-subscription`, {}, 'Подписка отменена');
+    if (res) store().setRemote(`communities.view.${id}`, res);
+  };
+
   SF.actions.payCommunity = async (e, id) => {
     e.preventDefault();
     const c = (remote().view || {})[id];
@@ -596,7 +650,12 @@
         <span class="text-muted">${c.visibility === 'hidden' ? 'Скрытое — по ссылке' : 'Открытое — в каталоге'} · ${priceText(c)}</span>
         <button onclick="SF.actions.shareCommunity('${SF.js(c.id)}')" class="px-3 py-1.5 rounded-xl btn-3d-dark text-[11px] flex items-center gap-1"><i data-lucide="share-2" class="w-3.5 h-3.5"></i>Ссылка</button>
       </div>
-      ${c.joinMode === 'paid' && c.priceType === 'monthly' && c.me.role === 'member' ? (c.me.renewalRequested
+      ${c.me.online && c.me.role === 'member' ? `
+        <div class="glass-card-3d p-3.5 space-y-2 text-xs">
+          <div class="flex items-center justify-between gap-2"><span class="font-bold text-ink">${c.me.subscription ? 'Подписка' : 'Оплачено'}</span><span class="font-bold text-brand" data-no-tr>${SF.esc(c.priceLabel || '')}</span></div>
+          <div class="text-[11px] text-ink-2">${c.me.paidUntil ? `<span>${c.me.subscriptionCanceled ? 'Подписка отменена — доступ до' : (c.me.subscription ? 'Продлевается сама. Оплачено до' : 'Доступ до')}</span> <span data-no-tr>${SF.esc(new Date(c.me.paidUntil).toLocaleDateString())}</span>` : '<span>Доступ навсегда.</span>'}</div>
+          ${c.me.subscription && !c.me.subscriptionCanceled ? `<button type="button" onclick="SF.actions.cancelCommunitySubscription('${SF.js(c.id)}')" class="w-full py-2 rounded-xl btn-3d-dark text-[11px]">Отменить подписку</button>` : ''}
+        </div>` : c.joinMode === 'paid' && c.priceType === 'monthly' && c.me.role === 'member' ? (c.me.renewalRequested
         ? '<div class="p-3 rounded-2xl bg-card border border-[#81D8D0] text-xs text-ink-2">Оплата за следующий месяц у автора на подтверждении.</div>'
         : `<form onsubmit="SF.actions.payCommunity(event, '${SF.js(c.id)}')" class="glass-card-3d p-3.5 space-y-2 text-xs">
             <div class="flex items-center justify-between gap-2"><span class="font-bold text-ink">Продлить на месяц</span><span class="font-bold text-brand" data-no-tr>${SF.esc(c.priceLabel || '')}</span></div>
