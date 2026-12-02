@@ -627,13 +627,13 @@
     drawQuestion(blockId);
     setTimeout(() => { st.typing[blockId] = false; drawQuestion(blockId); }, DOTS_MS);
     const send = () => withToken(t => api().landing.answer(st.slug, t, blockId, i));
-    track(send().catch(() => new Promise(r => setTimeout(r, 3000)).then(() => send()).catch(() => {})));
+    keep(send().catch(() => new Promise(r => setTimeout(r, 3000)).then(() => send()).catch(() => {})));
   }
 
   // Запросы, которые ещё идут (ответ на вопрос, вопрос ИИ): перед уходом со страницы (вход, «Чаты») ждём их до 3 с,
   // иначе переход оборвёт запрос и ответ не попадёт в переписку
   const inflight = new Set();
-  function track(promise) {
+  function keep(promise) {
     inflight.add(promise);
     promise.finally(() => inflight.delete(promise));
     return promise;
@@ -668,7 +668,7 @@
     const before = w.blockId;
     try {
       const cur = st.page.blocks[currentIndex()] || st.page.blocks[0];
-      const res = await track(withToken(t => api().landing.ask(st.slug, t, { currentBlockId: cur.id, ...extra })));
+      const res = await keep(withToken(t => api().landing.ask(st.slug, t, { currentBlockId: cur.id, ...extra })));
       applyWindow(w, res.window);
     } catch (err) {
       const data = err.data || {};
