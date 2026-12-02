@@ -6019,6 +6019,109 @@ async function runAllTests() {
     }
   });
 
+  // ---------------- Живой лендинг, шаг 3: экран клиента (js/screens/landing.js) ----------------
+  // Разметка собирается чистыми функциями — проверяем без браузера; в браузере — npm run test:landing (критерии 17–25)
+  await test('121. Лендинг для клиента: адрес /l/<slug>, окошко перед блоком, трек, шторка, всё по-английски; ссылка L_ и вход несут гостя', async () => {
+    const vm = require('vm');
+    const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    const box = { SF: {}, document: { documentElement: {} }, location: { search: '', pathname: '/' }, history: { replaceState() {} },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, confirm() {}, prompt() {}, alert() {}, URLSearchParams };
+    box.window = box;
+    vm.createContext(box);
+    vm.runInContext(read('js/i18n.js'), box);
+    vm.runInContext(read('js/screens/landing.js'), box);
+    const L = box.SF.landing;
+    // Адрес: /l/<slug> и ?startapp=L_<slug>; чужое — не лендинг
+    assert.strictEqual(L.slugFromLocation({ pathname: '/l/Anna-Food', search: '' }), 'anna-food');
+    assert.strictEqual(L.slugFromLocation({ pathname: '/', search: '?startapp=L_anna-food' }), 'anna-food');
+    assert.strictEqual(L.slugFromLocation({ pathname: '/l/../etc', search: '' }), null);
+    assert.strictEqual(L.slugFromLocation({ pathname: '/', search: '?startapp=anna-food' }), null);
+    assert.strictEqual(L.slugFromLocation({ pathname: '/l/a/b', search: '' }), null);
+
+    const q = { text: 'Сколько времени?', options: [{ label: '10 минут', answer: 'Подойдёт «Сама».', go: 'pricing', goLabel: 'Смотреть: цены ↓' }, { label: 'Полчаса', answer: 'Лучше с Анной.', go: null, goLabel: '' }] };
+    const st = L.newState('anna-food');
+    st.status = 'ok';
+    st.page = {
+      slug: 'anna-food', chips: ['Подобрать под меня', 'Сколько стоит?'],
+      expert: { name: 'Анна Ким', roleTitle: 'ИИ-помощница Анны' }, cta: { kind: 'book', label: 'Записаться на разбор' },
+      blocks: [
+        { id: 'hero', type: 'hero', name: 'Начало', fields: { title: 'Есть спокойно <b>' }, question: q },
+        { id: 'pricing', type: 'pricing', name: 'Цены', fields: { title: 'Формат' }, products: [{ id: 'pricing:0', name: 'Сама', price: '$49', points: [] }], question: null },
+        { id: 'book', type: 'book', name: 'Запись', fields: { title: 'Разбор' }, question: q }
+      ]
+    };
+    // Окошки с сервера: вопрос клиента, его выбор кнопкой и последний ответ; без ответа — ждёт входа
+    st.windows = L.windowsFromMe({ windows: [
+      { id: 'w_1', blockId: 'pricing', messages: [{ from: 'client', text: 'Сколько стоит?' }, { from: 'ai', text: 'Есть два формата.' }, { from: 'client', text: 'Сама' }, { from: 'ai', text: '$49 за 4 недели.' }] },
+      { id: 'w_2', blockId: 'hero', messages: [{ from: 'client', text: 'А скидки?' }] }
+    ] });
+    assert.deepStrictEqual(st.windows.map(w => [w.id, w.question, w.picked.join(), w.answer, w.unanswered]),
+      [['w_1', 'Сколько стоит?', 'Сама', '$49 за 4 недели.', false], ['w_2', 'А скидки?', '', '', true]]);
+    st.answers.hero = 0;
+    const html = L.html.feed(st);
+    const order = [...html.matchAll(/data-(win|block|q)="([^"]+)"/g)].map(m => `${m[1]}:${m[2]}`);
+    assert.deepStrictEqual(order, ['win:w_2', 'block:hero', 'q:hero', 'win:w_1', 'block:pricing', 'block:book'],
+      'Окошко — перед своим блоком, следующий блок за ним; у «Запись» вопроса нет, блок без вопроса — без карточки');
+    assert(html.includes('Есть спокойно &lt;b&gt;') && !html.includes('<b>Есть'), 'Текст эксперта экранирован');
+    assert(/lp-opt on[^>]*aria-pressed="true"/.test(html), 'Выбранный вариант подсвечен');
+    assert(html.includes('Подойдёт «Сама».') && html.includes('Смотреть: цены ↓'), 'Ответ эксперта и кнопка действия — сразу, без сервера');
+    assert(html.includes('ИИ-помощница Анны</span> · вопрос вам'), 'Клиент видит, что вопрос задаёт ИИ');
+    // Трек: номер, название, точки над частями с окошками, «✦ Под вас · K»
+    st.current = 1;
+    const track = L.html.track(st);
+    assert(track.includes('2 из 3') && track.includes('>Цены<'));
+    assert.strictEqual((track.match(/lp-track-dot/g) || []).length, 2);
+    assert(track.includes('Под вас · 2'));
+    assert(/lp-track-part done/.test(track) && /lp-track-part now/.test(track));
+    // Шторка входа: число действий на странице; без них — другой текст; кнопки Telegram нет
+    st.sheet = { from: 'header' };
+    const sheet = L.html.sheet(st);
+    assert(sheet.includes('Все ваши вопросы и ответы со страницы (4) перейдут в раздел «Чаты». Там же придёт ответ Анна Ким.'), sheet);
+    assert(!/Telegram/.test(sheet));
+    const empty = L.newState('x');
+    empty.page = st.page;
+    empty.sheet = { from: 'header' };
+    assert(L.html.sheet(empty).includes('Переписка с помощницей и ответы Анна Ким будут в разделе «Чаты».'));
+    // «Вы остановились»: стрелка в сторону места, число мест
+    st.places = [{ top: 100, name: 'Начало' }, { top: 900, name: 'Цены' }];
+    assert(L.html.back(st, 2000).includes('«Цены»') && L.html.back(st, 2000).includes('↑') && L.html.back(st, 2000).includes('lp-back-count">2'));
+    assert(L.html.back(st, 10).includes('↓'));
+    // Заданные подсказки исчезают
+    st.used.add('Сколько стоит?');
+    assert(!L.html.chips(st).includes('Сколько стоит?') && L.html.chips(st).includes('Подобрать под меня'));
+
+    // Все строки экрана — в словаре: по-английски не остаётся русских слов (кроме текстов эксперта и имён)
+    box.SF.setLang('en');
+    const src = read('js/screens/landing.js').split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n');
+    const phrases = new Set();
+    for (const m of src.matchAll(/>([^<>`${}\n]*[А-Яа-яЁё][^<>`${}\n]*)</g)) phrases.add(m[1].trim());
+    for (const m of src.matchAll(/(?:placeholder|aria-label|text|title)(?:="|: ')([^"'$]*[А-Яа-яЁё][^"'$]*)["']/g)) phrases.add(m[1].trim());
+    const left = [...phrases].filter(t => t && box.SF.t(t) === t);
+    assert.deepStrictEqual(left, [], 'Нет перевода');
+    for (const t of ['Начало', 'Почему так', 'Программа', 'Что внутри', 'Отзывы', 'Цены', 'Вопросы', 'Запись', 'Сколько стоит?', 'Как это проходит?', 'Есть отзывы?', 'А если я брошу?',
+      'Подобрать под меня', 'Записаться ↓', 'Написать вопрос', landingService.NO_ANSWER_TEXT, 'Цена по запросу', 'Перенесено со страницы', 'Вернуться на страницу']) {
+      assert.notStrictEqual(box.SF.t(t), t, `Нет перевода: ${t}`);
+    }
+    assert.strictEqual(box.SF.t('3 из 9'), '3 of 9');
+    assert.strictEqual(box.SF.t('Смотреть: цены ↓'), 'See: prices ↓');
+    assert.strictEqual(box.SF.t('О Анна'), 'About Анна');
+
+    // Подключение: страница отдельная (без меню), адрес /l/ берёт файлы от корня, L_ в ссылках, вход несёт пропуск гостя
+    const index = read('index.html');
+    assert(/<script src="js\/screens\/landing\.js"><\/script>/.test(index));
+    assert(index.indexOf("document.write('<base href=\"/\">')") > 0 && index.indexOf('<base') < index.indexOf('manifest.webmanifest'), 'base — до первого файла');
+    const appJs = read('js/app.js');
+    assert(/param\.startsWith\('L_'\)/.test(appJs) && /SF\.landing && SF\.landing\.active\) return;/.test(appJs));
+    const client = read('js/api-client.js');
+    assert.strictEqual((client.match(/guestToken: guestTokenNow\(\)/g) || []).length, 3, 'Все три входа переносят гостя');
+    assert(/localStorage\.removeItem\(GUEST_KEY\)/.test(client), 'После входа пропуск гостя убран');
+    assert(/onSessionExpiredCallback && !ownToken/.test(client), '401 гостя не выкидывает из приложения');
+    // Сервер отдаёт приложение по адресу лендинга (на Cloudflare — так же, single-page-application)
+    const res = await fetch(`${baseUrl}/l/${landSeller.slug}`);
+    assert.strictEqual(res.status, 200);
+    assert(/<div id="app-root"/.test(await res.text()));
+  });
+
   await new Promise(resolve => httpServer.close(resolve));
 
   console.log('\n------------------------------------------------------');

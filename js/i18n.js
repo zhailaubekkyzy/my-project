@@ -358,7 +358,29 @@
     'Вас снова можно найти в поиске': 'You can be found in search again', 'Вы скрыты из поиска': 'You are hidden from search',
     'Ваш номер для поддержки:': 'Your support number:', 'Номер скопирован': 'Number copied',
     'Язык интерфейса': 'Language', 'SI-брендолог': 'SI brand designer',
-    'SI-брендолог проведёт короткое интервью и соберёт профиль сам — на следующем шаге': 'The SI brand designer will run a short interview and build the profile itself — in a next version'
+    'SI-брендолог проведёт короткое интервью и соберёт профиль сам — на следующем шаге': 'The SI brand designer will run a short interview and build the profile itself — in a next version',
+    // Живой лендинг AI-продавца (js/screens/landing.js, docs/LIVE-LANDING.md)
+    'Чат': 'Chat', 'Начало': 'Start', 'Почему так': 'Why it works', 'Программа': 'Program', 'Что внутри': 'What’s inside',
+    'Цены': 'Prices', 'Вопросы': 'Questions', 'Запись': 'Sign up', 'Частые вопросы': 'FAQ', 'Готовы начать?': 'Ready to start?',
+    '✦ Подобрать под меня': '✦ Find what fits me', 'Подобрать под меня': 'Find what fits me', 'Выбрать «': 'Choose «',
+    '· вопрос вам': '· a question for you', 'Печатает': 'Typing', 'Под вас': 'For you', '· ответ ИИ': '· AI answer',
+    'Свернуть': 'Collapse', 'Вы спросили:': 'You asked:', 'готовлю ответ под вас…': 'preparing an answer for you…',
+    'Не получилось ответить': 'Could not answer', 'Повторить': 'Retry', 'Подходит вам': 'Fits you', 'Передано': 'Passed to',
+    '· ответ придёт в Чаты': '· the answer will come to Chats', 'Передано эксперту · ответ придёт в Чаты': 'Passed to the expert · the answer will come to Chats',
+    'Продолжить в чате': 'Continue in chat',
+    'Чтобы продолжить разговор, войдите — переписка и ответы сохранятся': 'To continue the conversation, sign in — your messages and answers will be saved',
+    'Дальше лучше спросить эксперта лично: нажмите «Продолжить в чате» — ответ придёт туда.': 'Better ask the expert personally now: tap «Continue in chat» — the answer will come there.',
+    'Точного ответа на странице нет, угадывать не буду. Передала вопрос эксперту — ответ придёт в Чаты.': 'This page has no exact answer, and I won’t guess. I passed your question to the expert — the answer will come to Chats.',
+    'Записаться ↓': 'Sign up ↓', 'Написать вопрос': 'Write a question', 'Вы остановились': 'You stopped at', 'Убрать': 'Remove',
+    'Сохраним разговор в Чатах': 'Let’s save the conversation in Chats', 'Войти по почте': 'Sign in with e-mail',
+    'Без входа можно читать страницу и задавать вопросы здесь': 'Without signing in you can read the page and ask questions here',
+    'Спросите — отвечу прямо на странице': 'Ask — I’ll answer right on the page', 'Ваш вопрос': 'Your question',
+    'Подождите ответ': 'Wait for the answer', 'работает на SmartFlow': 'powered by SmartFlow',
+    'Страница пока не готова': 'The page is not ready yet', 'Написать AI-продавцу': 'Message the AI seller',
+    'Не удалось открыть страницу. Проверьте интернет и попробуйте ещё раз': 'Could not open the page. Check your connection and try again',
+    'Загрузка': 'Loading', 'Цена по запросу': 'Price on request', 'Бесплатно': 'Free', 'Записаться на консультацию': 'Book a consultation',
+    'Сколько стоит?': 'How much is it?', 'Как это проходит?': 'How does it work?', 'Есть отзывы?': 'Any reviews?', 'А если я брошу?': 'What if I quit?',
+    'Перенесено со страницы': 'Moved from the page of', 'Вернуться на страницу': 'Back to the page', '← Вернуться на страницу': '← Back to the page'
   };
 
   // Phrases with numbers or names inside: [RegExp of the Russian, English with $1…]
@@ -370,7 +392,20 @@
     [/^(\d+) диалог\.$/, (m) => `${m[1]} conv.`],
     [/^Пробный период (\d+) дн\.$/, (m) => `Trial period ${m[1]} days`],
     [/^Доверие (\d+)%$/, (m) => `Trust ${m[1]}%`],
-    [/^(\d+) из 5$/, (m) => `${m[1]} of 5`],
+    [/^(\d+) из (\d+)$/, (m) => `${m[1]} of ${m[2]}`],
+    // Живой лендинг: части с именем эксперта и числами
+    [/^О (\S+)$/, (m) => `About ${m[1]}`],
+    [/^Под вас · (\d+)$/, (m) => `For you · ${m[1]}`],
+    [/^Расскажите про (.+)$/, (m) => `Tell me about ${m[1]}`],
+    [/^Смотреть: (.+) ↓$/, (m) => {
+      const name = m[1].charAt(0).toUpperCase() + m[1].slice(1);
+      const en = translate(name);
+      return `See: ${en === name ? m[1] : en.toLowerCase()} ↓`;
+    }],
+    [/^Все ваши вопросы и ответы со страницы \((\d+)\) перейдут в раздел «Чаты»\. Там же придёт ответ (.+)\.$/,
+      (m) => `All your questions and answers from the page (${m[1]}) will move to «Chats». ${m[2]}’s answer will come there too.`],
+    [/^Переписка с помощницей и ответы (.+) будут в разделе «Чаты»\.$/, (m) => `The conversation with the assistant and ${m[1]}’s answers will be in «Chats».`],
+    [/^Чтобы записать вас, войдите — (.+) пришлёт напоминание$/, (m) => `To book you, sign in — ${m[1]} will send a reminder`],
     [/^Привет, (.+)! Я Бадди — ваш помощник на каждый день\. Напишите, что запланировать или о чём напомнить, — я запомню\. Все уведомления тоже приходят сюда\.$/,
       (m) => `Hi, ${m[1] === 'друг' ? 'friend' : m[1]}! I’m Buddy — your helper for every day. Tell me what to plan or what to remind you about, and I’ll remember. All notifications come here too.`],
     [/^Сегодня Бадди ответит ещё на (\d+) сообщ\.$/, (m) => `Buddy will answer ${m[1]} more messages today`],

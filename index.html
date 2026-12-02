@@ -2,6 +2,8 @@
 <html lang="ru">
 <head>
   <meta charset="UTF-8">
+  <!-- Живой лендинг живёт по адресу /l/<slug>: файлы приложения (css/, js/, images/) всё равно берутся от корня -->
+  <script>if (/^\/l\/[^/]+\/?$/i.test(location.pathname)) document.write('<base href="/">');</script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>SmartFlow — From idea to selling. Faster.</title>
   <!-- The app on the home screen (вход через браузер): name, icon, colour -->
@@ -107,6 +109,7 @@
   <script src="js/screens/community.js"></script>
   <script src="js/screens/admin.js"></script>
   <script src="js/screens/profile.js"></script>
+  <script src="js/screens/landing.js"></script>
   <script src="js/app.js"></script>
 </body>
 </html>
