@@ -17,6 +17,8 @@ process.env.OPENAI_API_KEY = '';
 process.env.OPEN_API_KEY = '';
 delete process.env.TELEGRAM_ENABLED;
 delete process.env.GOOGLE_CLIENT_ID;
+// Редактор лендинга в Офисе виден при флаге live-landing (шаг 4)
+process.env.FEATURES = 'live-landing:all';
 
 const SHOTS = process.env.LANDING_SHOTS || '';
 const PHONE = { width: 390, height: 844 };
@@ -332,9 +334,12 @@ async function main() {
     await page.fill('#login-code', devCode);
     await page.click('button[type="submit"]');
     await page.waitForSelector('#chat-scroll');
-    await page.waitForFunction(() => document.querySelector('#chat-scroll').textContent.includes('Перенесено со страницы'));
+    await page.waitForFunction(() => {
+      const t = document.querySelector('#chat-scroll').textContent;
+      return t.includes('Перенесено со страницы') && t.includes('Перестать срываться вечером') && t.includes('Можно ли вернуть деньги?');
+    });
     const chatText = await page.textContent('#chat-scroll');
-    assert(chatText.includes('Перестать срываться вечером') && chatText.includes('Можно ли вернуть деньги?'), 'Всё со страницы — в переписке');
+    assert(chatText.includes('Перестать срываться вечером') && chatText.includes('Можно ли вернуть деньги?'), `Всё со страницы — в переписке: ${chatText.slice(0, 400)}`);
     assert(await page.$('text=Вернуться на страницу'), 'Назад — на лендинг');
     assert.strictEqual(await page.evaluate(() => localStorage.getItem('sf_guest_token')), null, 'Пропуск гостя больше не нужен');
     await shot(page, '23-chats');
@@ -402,6 +407,86 @@ async function main() {
     await page.waitForSelector('[data-q="hero"] .lp-reply');
     assert((await page.textContent('[data-q="hero"] .lp-label')).includes('a question for you'));
     await shot(page, '25-en');
+    await ctx.close();
+  });
+
+  await check('Шаг 4. Редактор в Офисе: черновик, правка блока, публикация, цифры; помощник только смотрит', async () => {
+    const { ctx, page } = await fresh();
+    let devCode = '';
+    page.on('response', async (res) => {
+      if (res.url().endsWith('/api/auth/email/start')) { try { devCode = (await res.json()).devCode || ''; } catch (e) { /* ignore */ } }
+    });
+    // Эксперт входит по почте; у него бизнес-профиль и продавец с карточкой
+    const login = async (email) => {
+      await page.goto(`${base}/`);
+      await page.waitForSelector('#login-email');
+      await page.fill('#login-email', email);
+      await page.click('button[type="submit"]');
+      await page.waitForSelector('#login-code');
+      await page.fill('#login-code', devCode);
+      await page.click('button[type="submit"]');
+      await page.waitForFunction(() => !document.querySelector('#login-code'));
+    };
+    await login('editor-e2e@example.com');
+    const user = await db.get(`SELECT * FROM users WHERE email = 'editor-e2e@example.com'`);
+    await db.run('UPDATE users SET profile = ? WHERE id = ?', [JSON.stringify({ displayName: 'Мария Ли', businessAgreedAt: new Date().toISOString() }), user.id]);
+    const p = await require('../server/services/project-service').createProject(user.id, { name: 'Йога для спины' });
+    await db.run(`UPDATE projects SET status = 'active', offer = 'Спина без боли за 3 недели', description = 'Короткие занятия дома', price_label = '$39' WHERE id = ?`, [p.id]);
+    await page.reload();
+    await page.waitForFunction(() => window.funnelStore && window.funnelStore.data.office && window.funnelStore.data.office.consultants.length > 0, null, { timeout: 15000 }).catch(() => {});
+    await page.evaluate((id) => window.SF.openIn('profile', 'office-consultant', { id, tab: 'analytics' }), p.id);
+    await page.waitForSelector('text=Лендинг');
+    await page.click('button:has-text("Лендинг")');
+    // Пусто → «Собрать черновик»
+    await page.waitForSelector('text=Страницы пока нет');
+    await shot(page, 'step4-empty');
+    await page.click('text=Собрать черновик');
+    await page.waitForSelector('text=Блоки ·');
+    assert((await page.textContent('#screen-body')).includes('Черновик'));
+    await shot(page, 'step4-list');
+    // Правка блока «Почему так»: заголовок, текст и вопрос с двумя вариантами
+    await page.click('button[aria-label="Править блок Почему так"]');
+    await page.fill('[data-path="fields.title"]', 'Почему спина болит');
+    await page.fill('[data-path="fields.text"]', 'Мы много сидим, мышцы слабеют.');
+    await page.fill('[data-path="question.text"]', 'Где болит?');
+    await page.click('text=＋ Добавить вариант');
+    await page.click('text=＋ Добавить вариант');
+    await page.fill('[data-path="question.options.0.label"]', 'Поясница');
+    await page.fill('[data-path="question.options.0.answer"]', 'Начнём с мягких упражнений.');
+    await page.selectOption('[data-path="question.options.0.go"]', 'book');
+    await page.fill('[data-path="question.options.1.label"]', 'Шея');
+    await page.fill('[data-path="question.options.1.answer"]', 'Тут поможет второй урок.');
+    await shot(page, 'step4-block');
+    await page.click('button:has-text("Сохранить")');
+    await page.waitForSelector('text=Блоки ·');
+    // Публикация → страница открывается клиентам
+    await page.click('button:has-text("Опубликовать")');
+    await page.waitForSelector('text=Опубликован');
+    await page.waitForSelector('text=Открыли страницу');
+    await shot(page, 'step4-published');
+    const slug = (await db.get('SELECT slug FROM projects WHERE id = ?', [p.id])).slug;
+    const client = await fresh();
+    await client.page.goto(`${base}/l/${slug}`);
+    await client.page.waitForSelector('[data-q="why"]');
+    assert((await client.page.textContent('[data-block="why"]')).includes('Почему спина болит'));
+    const sent = client.page.waitForResponse(res => res.url().endsWith(`/api/landing/${slug}/answer`));
+    await client.page.click('[data-q="why"] .lp-opt >> nth=0');
+    await client.page.waitForSelector('[data-q="why"] .lp-reply');
+    assert.strictEqual((await sent).status(), 201, 'Ответ клиента дошёл до сервера');
+    assert((await client.page.textContent('[data-q="why"] .lp-go')).includes('Записаться'));
+    await client.ctx.close();
+    // Цифры обновились (открыли и ответили)
+    await page.click('button:has-text("7 дн.")');
+    await page.waitForFunction(() => /Ответили на вопрос/.test(document.body.textContent));
+    await page.reload();
+    await page.evaluate((id) => window.SF.openIn('profile', 'office-landing', { id }), p.id);
+    await page.waitForFunction(() => {
+      const tiles = [...document.querySelectorAll('#screen-body .text-lg')].map(e => e.textContent);
+      return tiles.length >= 2 && tiles[0] === '1' && tiles[1] === '1';
+    }, null, { timeout: 10000 }).catch(async (e) => {
+      await shot(page, 'step4-stats-fail');
+      throw new Error(`Цифры: ${JSON.stringify(await page.$$eval('#screen-body .text-lg', els => els.map(x => x.textContent)))} ${(await page.textContent('#screen-body')).slice(0, 300)}`);
+    });
     await ctx.close();
   });
 

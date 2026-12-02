@@ -89,7 +89,18 @@ router.get('/:slug', handle(async (req, res) => {
 router.post('/:slug/view', handle(async (req, res) => {
   const { project, view } = await landingService.pageFor(req.params.slug);
   const who = await whoOf(req);
-  if (who) await landingService.noteProgress(project, view, who.userId, (req.body || {}).blockIndex);
+  const blockIndex = (req.body || {}).blockIndex;
+  // Открытие страницы считается всем, даже без пропуска (цифры эксперта: «Открыли страницу»)
+  if (blockIndex === undefined || blockIndex === null) await require('../services/landing-editor').countOpen(project, who && who.userId);
+  if (who) await landingService.noteProgress(project, view, who.userId, blockIndex);
+  res.json({ ok: true });
+}));
+
+/** POST /api/landing/:slug/cta — нажали кнопку блока «Запись» (цифры эксперта, без имён). */
+router.post('/:slug/cta', handle(async (req, res) => {
+  const { project } = await landingService.pageFor(req.params.slug);
+  const who = await whoOf(req);
+  await require('../services/landing-editor').countCta(project, who && who.userId);
   res.json({ ok: true });
 }));
 

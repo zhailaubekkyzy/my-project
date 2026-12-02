@@ -245,9 +245,22 @@
       async answer(slug, token, blockId, option) {
         return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/answer`, { method: 'POST', authToken: token, timeoutMs: 20000, body: JSON.stringify({ blockId, option }) });
       },
+      async cta(slug, token) {
+        return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/cta`, { method: 'POST', authToken: token || null, timeoutMs: 20000, body: '{}' });
+      },
       async ask(slug, token, body) {
         return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/ask`, { method: 'POST', authToken: token, body: JSON.stringify(body) });
       }
+    },
+
+    // Живой лендинг: редактор в Офисе (владелец правит, помощник смотрит)
+    landingEditor: {
+      async get(projectId) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing`); },
+      async save(projectId, body) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing`, { method: 'PUT', body: JSON.stringify(body) }); },
+      // ИИ собирает страницу до 3 минут
+      async draft(projectId) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing/draft`, { method: 'POST', body: '{}', timeoutMs: 180000 }); },
+      async publish(projectId, on) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing/${on ? 'publish' : 'unpublish'}`, { method: 'POST', body: '{}' }); },
+      async stats(projectId, days) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing/stats?days=${encodeURIComponent(days)}`); }
     },
 
     async getMe() {

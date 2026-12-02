@@ -380,7 +380,7 @@
     'Не удалось открыть страницу. Проверьте интернет и попробуйте ещё раз': 'Could not open the page. Check your connection and try again',
     'Загрузка': 'Loading', 'Цена по запросу': 'Price on request', 'Бесплатно': 'Free', 'Записаться на консультацию': 'Book a consultation',
     'Сколько стоит?': 'How much is it?', 'Как это проходит?': 'How does it work?', 'Есть отзывы?': 'Any reviews?', 'А если я брошу?': 'What if I quit?',
-    'Перенесено со страницы': 'Moved from the page of', 'Вернуться на страницу': 'Back to the page', '← Вернуться на страницу': '← Back to the page'
+    'Перенесено со страницы': 'Moved from the page of', 'Вы (проверка) · ваши действия не попадают в цифры': 'You (test) · your actions are not counted', 'Вернуться на страницу': 'Back to the page', '← Вернуться на страницу': '← Back to the page'
   };
 
   // Phrases with numbers or names inside: [RegExp of the Russian, English with $1…]

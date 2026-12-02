@@ -365,7 +365,7 @@
     return `
       <div class="lp">
         <div class="lp-col" id="lp-col">
-          <header class="lp-head" id="lp-head">${header(st)}${ok ? track(st) : ''}</header>
+          <header class="lp-head" id="lp-head">${st.isTeam ? '<div class="lp-self">Вы (проверка) · ваши действия не попадают в цифры</div>' : ''}${header(st)}${ok ? track(st) : ''}</header>
           <main class="lp-feed" id="lp-feed">${ok ? feed(st) : stateBody(st)}</main>
           <div id="lp-back-slot"></div>
           <footer class="lp-bar" id="lp-bar">${ok ? bar(st) : (st.status === 'loading' ? bar({ ...st, page: null }) : '')}</footer>
@@ -611,9 +611,8 @@
     if (f && saved) f.scrollTop = Number(saved) || 0;
     st.current = currentIndex();
     drawTrack();
-    // Открытие — один раз (сам эксперт и помощник не считаются: это решает сервер)
-    const t = token();
-    if (t) api().landing.view(st.slug, t).catch(() => {});
+    // Открытие — один раз, и без пропуска тоже (сам эксперт и помощник не считаются: это решает сервер)
+    api().landing.view(st.slug, token()).catch(() => {});
     // Вопросы без ответа (лимит гостя): вошедшему ИИ отвечает сам
     if (st.signedIn) st.windows.filter(w => w.unanswered).forEach(w => sendWindow(w, { windowId: w.id, retry: true }));
   }
@@ -628,7 +627,20 @@
     drawQuestion(blockId);
     setTimeout(() => { st.typing[blockId] = false; drawQuestion(blockId); }, DOTS_MS);
     const send = () => withToken(t => api().landing.answer(st.slug, t, blockId, i));
-    send().catch(() => setTimeout(() => send().catch(() => {}), 3000));
+    track(send().catch(() => new Promise(r => setTimeout(r, 3000)).then(() => send()).catch(() => {})));
+  }
+
+  // Запросы, которые ещё идут (ответ на вопрос, вопрос ИИ): перед уходом со страницы (вход, «Чаты») ждём их до 3 с,
+  // иначе переход оборвёт запрос и ответ не попадёт в переписку
+  const inflight = new Set();
+  function track(promise) {
+    inflight.add(promise);
+    promise.finally(() => inflight.delete(promise));
+    return promise;
+  }
+  function leave(go) {
+    const wait = Promise.race([Promise.allSettled([...inflight]), new Promise(r => setTimeout(r, 3000))]);
+    wait.then(go);
   }
 
   // Вопрос ИИ: окошко сразу перед текущим блоком, лента едет к нему; ответ сервера может перенести окошко (6.3)
@@ -656,7 +668,7 @@
     const before = w.blockId;
     try {
       const cur = st.page.blocks[currentIndex()] || st.page.blocks[0];
-      const res = await withToken(t => api().landing.ask(st.slug, t, { currentBlockId: cur.id, ...extra }));
+      const res = await track(withToken(t => api().landing.ask(st.slug, t, { currentBlockId: cur.id, ...extra })));
       applyWindow(w, res.window);
     } catch (err) {
       const data = err.data || {};
@@ -775,18 +787,19 @@
   }
   function toChats(extra) {
     saveReturn(extra);
-    window.location.assign('/');
+    leave(() => window.location.assign('/'));
   }
   function login(method) {
     saveReturn((st.sheet && st.sheet.then) || {});
     if (method === 'google' && st.google && SF.startGoogleLogin) {
-      SF.startGoogleLogin(st.google);
+      leave(() => SF.startGoogleLogin(st.google));
       return;
     }
-    window.location.assign('/');
+    leave(() => window.location.assign('/'));
   }
   function cta() {
     const c = st.page.cta || {};
+    api().landing.cta(st.slug, token()).catch(() => {});
     const extra = { cta: c.kind || 'ask', ctaLabel: c.label || '' };
     const who = st.page.expert.name;
     if (c.kind === 'book') extra.text = `Чтобы записать вас, войдите — ${who} пришлёт напоминание`;
@@ -794,7 +807,7 @@
   }
   function openPlainChat() {
     saveReturn({});
-    window.location.assign('/');
+    leave(() => window.location.assign('/'));
   }
 
   // ---------------- Запуск ----------------

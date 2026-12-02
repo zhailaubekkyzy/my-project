@@ -815,6 +815,7 @@
             <div class="min-w-0">
               <div class="text-sm font-bold text-ink truncate">${SF.esc(i.lead_name)}${i.lead_username ? ` <span class="text-[10px] font-mono text-brand">@${SF.esc(String(i.lead_username).replace(/^@/, ''))}</span>` : ''}</div>
               <div class="text-[10px] text-muted">${SF.esc(i.consultant.name)} · ${timeLabel(i.created_at)}</div>
+              ${landingMark(i.client_entry)}
             </div>
             <span class="flex flex-col items-end gap-1">
               <span class="text-[10px] font-bold whitespace-nowrap ${i.status === 'waiting' ? 'text-rose-400' : 'text-emerald-400'}">${i.status === 'waiting' ? 'Ждёт ответа' : 'Отвечено'}</span>
@@ -1292,6 +1293,7 @@
           </div>
         </div>
         ${renderSourceLinks(c, state)}
+        ${landingButton(c)}
       </div>
 
       <div class="grid grid-cols-4 gap-1 bg-raised p-1 rounded-2xl border border-line">
@@ -1304,6 +1306,27 @@
 
       ${body}
     `;
+  }
+
+  // Клиент пришёл с живого лендинга: «с лендинга · последний блок: <блок>» (ТЗ, раздел 8 п.8; род не угадываем)
+  function landingMark(entry, stop) {
+    if (entry !== 'landing') return '';
+    return `<span class="block text-[10px] font-semibold text-brand truncate">с лендинга${stop ? ` · последний блок: ${SF.esc(stop)}` : ''}</span>`;
+  }
+
+  // Сообщение со страницы: мелкая подпись «на странице · <блок>»
+  const LANDING_BLOCKS = { hero: 'Начало', why: 'Почему так', program: 'Программа', inside: 'Что внутри', about: 'Обо мне', reviews: 'Отзывы', pricing: 'Цены', faq: 'Вопросы', book: 'Запись' };
+  function landingCaption(m) {
+    const block = m.landingBlock || m.landing_block;
+    if (!block && !(m.landingKind || m.landing_kind)) return '';
+    const name = LANDING_BLOCKS[String(block || '').replace(/-\d+$/, '')];
+    return ` · на странице${name ? ` · ${name}` : ''}`;
+  }
+
+  // Живой лендинг (флаг live-landing): страница продавца из блоков — свой раздел рядом с методологией
+  function landingButton(c) {
+    if (!SF.feature('live-landing')) return '';
+    return `<button onclick="SF.push('office-landing', { id: '${SF.js(c.id)}' })" class="w-full py-2.5 rounded-xl btn-3d-dark text-xs flex items-center justify-center gap-1.5"><i data-lucide="layout-template" class="w-3.5 h-3.5"></i>Лендинг</button>`;
   }
 
   // Links with a traffic source: up to 3 per SI-seller, each counted separately (owner's decision)
@@ -1879,6 +1902,7 @@
           <div class="text-[10px] text-brand mt-0.5">Бизнес: ${SF.esc(c.ownerName)} · вы помощник</div>
         </div>
       </div>
+      ${landingButton(c)}
       <div class="grid grid-cols-3 gap-1 bg-raised p-1 rounded-2xl border border-line">
         ${[['analytics', 'Воронка'], ['income', 'Клиенты'], ['broadcasts', 'Рассылки']].map(([id, label]) => `
           <button onclick="SF.patch({ tab: '${id}' })" class="py-2 rounded-xl text-[11px] font-semibold ${tab === id ? 'bg-[#81D8D0] text-[#08302c] shadow' : 'text-muted'}">${label}</button>`).join('')}
@@ -2213,6 +2237,7 @@
             ${clientAvatar(cl.avatar_url, cl.si_paused)}
             <span class="flex-1 min-w-0">
               <span class="block text-xs font-bold text-ink truncate">${SF.esc(cl.name)}</span>
+              ${landingMark(cl.entry, cl.landing_stop)}
               <span class="block text-[10px] text-muted truncate">${SF.esc(String(cl.last_message || '').replace(/^\[(SI|Эксперт|Помощник)\]:\s*/, ''))}</span>
             </span>
             <span class="text-[10px] text-faint whitespace-nowrap">${timeLabel(cl.last_activity)}</span>
@@ -2347,7 +2372,7 @@
           ${(messages || []).map(m => `
             <div class="flex flex-col ${m.sender === 'client' ? 'items-start' : 'items-end'}">
               <div class="text-[9px] text-faint mb-0.5 px-1">
-                ${m.sender === 'client' ? SF.esc(client.name) : (m.sender === 'expert_human' ? who(m) : SF.siLabel('SI'))} · ${timeLabel(m.createdAt || m.created_at)}
+                ${m.sender === 'client' ? SF.esc(client.name) : (m.sender === 'expert_human' ? who(m) : SF.siLabel('SI'))} · ${timeLabel(m.createdAt || m.created_at)}${landingCaption(m)}
               </div>
               <div class="${m.sender === 'client' ? 'chat-bubble-human' : (m.sender === 'expert_human' ? 'chat-bubble-expert' : 'chat-bubble-si')} text-xs">${m.voiceId ? SF.voiceContent(m, `/api/projects/${encodeURIComponent(route.projectId)}/conversations/${encodeURIComponent(client.id)}/voice/${m.voiceId}`) : SF.formatChatMarkdown(m.text)}</div>
             </div>`).join('')}
@@ -3199,6 +3224,7 @@
     thenHints: THEN_HINTS,
     title(route) {
       if (SF.funnels && SF.funnels.owns(route.screen)) return SF.funnels.title(route);
+      if (SF.landingEditor && SF.landingEditor.owns(route.screen)) return SF.landingEditor.title(route);
       // The Office of one business: its name is the title (owner's decision 23 Nov.: no plaque on top)
       if (route.screen === 'office' && !assistantOnly() && store().currentBusiness()) return store().currentBusiness().name || 'Мой бизнес';
       return TITLES[route.screen] || 'Офис';
@@ -3215,6 +3241,8 @@
       if (route.screen === 'office-consultant') return renderConsultant(route, state);
       if (route.screen === 'office-client') return renderClient(route, state);
       if (route.screen === 'office-product') return renderProduct(route, state);
+      // Живой лендинг продавца: редактор (js/screens/landing-editor.js)
+      if (SF.landingEditor && SF.landingEditor.owns(route.screen)) return SF.landingEditor.render(route, state);
       if (route.screen === 'office-template') return store().isBusinessActive() ? renderTemplateBuilder() : renderTerms();
       return renderOffice(route, state);
     },
@@ -3280,6 +3308,8 @@
           SF.data.clients(route.id);
           if (route.ctab === 'calendar' && c && c.businessId) SF.data.calendar(c.businessId);
         }
+      } else if (SF.landingEditor && SF.landingEditor.owns(route.screen)) {
+        SF.landingEditor.afterRender(route, state);
       } else if (route.screen === 'office-product') {
         SF.data.products(route.businessId);
       } else if (route.screen === 'office-client') {

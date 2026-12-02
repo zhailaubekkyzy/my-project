@@ -348,10 +348,20 @@ function normalizeBlocks(raw) {
   const hero = list.find(b => b.type === 'hero') || { type: 'hero' };
   const book = list.find(b => b.type === 'book') || { type: 'book' };
   list = [hero, ...middle, book];
-  const used = {};
+  // id постоянный: окошки и ответы клиентов привязаны к нему, поэтому при перестановке блок сохраняет свой id
+  // (пришёл «why-2» — остаётся «why-2»); новому блоку — первый свободный «тип», «тип-2», …
+  const taken = new Set();
   const ids = list.map(b => {
-    used[b.type] = (used[b.type] || 0) + 1;
-    return used[b.type] === 1 ? b.type : `${b.type}-${used[b.type]}`;
+    const own = typeof b.id === 'string' && new RegExp(`^${b.type}(-([2-9]|1[0-2]))?$`).test(b.id) ? b.id : null;
+    if (own && !taken.has(own)) { taken.add(own); return own; }
+    return null;
+  });
+  list.forEach((b, i) => {
+    if (ids[i]) return;
+    let n = 1;
+    while (taken.has(n === 1 ? b.type : `${b.type}-${n}`)) n++;
+    ids[i] = n === 1 ? b.type : `${b.type}-${n}`;
+    taken.add(ids[i]);
   });
   return list.map((b, i) => ({
     id: ids[i],
@@ -544,7 +554,8 @@ async function noteProgress(project, view, userId, blockIndex) {
 
 async function leadOf(project, userId) {
   const chat = require('./chat-service');
-  const lead = await chat.leadForUser(project, userId, { entry: 'landing' });
+  // Эксперт или помощник на своей странице («Посмотреть как клиент») — проверочная переписка, в цифры не идёт
+  const lead = await chat.leadForUser(project, userId, { entry: (await isTeam(project, userId)) ? 'self' : 'landing' });
   if (lead.status === 'new') await db.run(`UPDATE clients SET status = 'active' WHERE id = ? AND status = 'new'`, [lead.id]);
   return lead;
 }
@@ -762,7 +773,10 @@ module.exports = {
   MIN_BLOCKS,
   MAX_BLOCKS,
   NO_ANSWER_TEXT,
+  TRACK_NAMES,
+  productsOf,
   normalizeBlocks,
+  normalizeChips,
   savePage,
   pageFor,
   myState,

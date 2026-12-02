@@ -6122,6 +6122,209 @@ async function runAllTests() {
     assert(/<div id="app-root"/.test(await res.text()));
   });
 
+  // ---------------- Живой лендинг, шаг 4: редактор в Офисе (критерии 12–14) ----------------
+  const savedFeatures = config.features;
+  config.features = ['live-landing:all'];
+  const editSeller = await makeSeller('Редактор лендинга');
+  const ownerTok = landExpert.token;
+  const editUrl = (id, tail = '') => `/api/projects/${id}/landing${tail}`;
+
+  await test('122. Редактор лендинга: владелец правит, помощник только смотрит, чужой — 403; длины и 12 блоков проверяются; без флага — закрыто', async () => {
+    // Без флага live-landing — закрыто
+    config.features = [];
+    const off = await api('GET', editUrl(editSeller.id), ownerTok);
+    assert.strictEqual(off.status, 403);
+    assert.strictEqual(off.body.code, 'FEATURE_OFF');
+    config.features = ['live-landing:all'];
+    // Пустой лендинг
+    let r = await api('GET', editUrl(editSeller.id), ownerTok);
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.body.page, null);
+    assert.strictEqual(r.body.canEdit, true);
+    assert(r.body.link.endsWith(`/l/${editSeller.slug}`));
+    // Сохранить
+    const blocks = [
+      { type: 'hero', fields: { title: 'Есть спокойно' } },
+      { type: 'why', fields: { title: 'Почему', text: 'Привычки' } },
+      { type: 'why', fields: { title: 'Ещё почему', text: 'Сон' } },
+      { type: 'book', fields: { title: 'Запись' } }
+    ];
+    r = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks, chips: ['Сколько стоит?'] });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.deepStrictEqual(r.body.page.blocks.map(b => b.id), ['hero', 'why', 'why-2', 'book']);
+    assert.deepStrictEqual(r.body.page.chips, ['Сколько стоит?']);
+    assert.strictEqual(r.body.page.status, 'draft');
+    // id блока постоянный: переставили — «why-2» остался «why-2» (окошки клиентов не теряются)
+    const swapped = r.body.page.blocks.map(b => ({ id: b.id, type: b.type, fields: b.fields }));
+    [swapped[1], swapped[2]] = [swapped[2], swapped[1]];
+    r = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: swapped });
+    assert.deepStrictEqual(r.body.page.blocks.map(b => b.id), ['hero', 'why-2', 'why', 'book']);
+    assert.strictEqual(r.body.page.blocks[1].fields.title, 'Ещё почему');
+    // Длины и число блоков
+    const long = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: [{ type: 'hero', fields: { title: 'Я'.repeat(71) } }] });
+    assert.strictEqual(long.status, 400);
+    assert.strictEqual(long.body.code, 'TOO_LONG');
+    assert(/Начало.*заголовок.*70/.test(long.body.message), long.body.message);
+    const longAnswer = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: [{ type: 'hero', fields: { title: 'Ок' }, question: { text: 'Что?', options: [{ label: 'Да', answer: 'Я'.repeat(301) }] } }] });
+    assert.strictEqual(longAnswer.body.code, 'TOO_LONG');
+    const many = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: Array.from({ length: 13 }, () => ({ type: 'why' })) });
+    assert.strictEqual(many.status, 400);
+    assert.strictEqual(many.body.code, 'TOO_MANY_BLOCKS');
+    // Чужой — 403
+    const stranger = await landingLogin('landing.stranger@example.com');
+    assert.strictEqual((await api('GET', editUrl(editSeller.id), stranger.token)).status, 403);
+    assert.strictEqual((await api('PUT', editUrl(editSeller.id), stranger.token, { blocks })).status, 403);
+    // Помощник: видит, но не правит, не публикует и не видит цифры
+    const helper = await landingLogin('landing.helper@example.com');
+    const code = (await db.get('SELECT support_code FROM users WHERE id = ?', [helper.user.id])).support_code;
+    await require('../server/services/business-service').addAssistant(landExpert.user.id, code, editSeller.business_id);
+    const seen = await api('GET', editUrl(editSeller.id), helper.token);
+    assert.strictEqual(seen.status, 200);
+    assert.strictEqual(seen.body.canEdit, false);
+    assert.strictEqual(seen.body.role, 'assistant');
+    for (const [method, tail, body] of [['PUT', '', { blocks }], ['POST', '/publish', {}], ['POST', '/draft', {}], ['GET', '/stats?days=7', null]]) {
+      const res = await api(method, editUrl(editSeller.id, tail), helper.token, body || undefined);
+      assert.strictEqual(res.status, 403, `${method} ${tail}`);
+    }
+    // Публикация: без заголовка «Начало» нельзя; с ним — страница открывается клиентам
+    await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: [{ type: 'hero', fields: { title: '' } }, { type: 'book' }] });
+    const noHero = await api('POST', editUrl(editSeller.id, '/publish'), ownerTok);
+    assert.strictEqual(noHero.body.code, 'HERO_EMPTY');
+    assert.strictEqual((await api('GET', `/api/landing/${editSeller.slug}`)).body.code, 'LANDING_NOT_PUBLISHED');
+    await api('PUT', editUrl(editSeller.id), ownerTok, { blocks });
+    const pub = await api('POST', editUrl(editSeller.id, '/publish'), ownerTok);
+    assert.strictEqual(pub.body.page.status, 'published');
+    assert.strictEqual((await api('GET', `/api/landing/${editSeller.slug}`)).status, 200);
+    // Чего не хватает — красная точка: блок «Почему» без текста
+    const miss = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: [...blocks.slice(0, 1), { type: 'why', fields: { title: 'Почему' } }, blocks[3]] });
+    assert.deepStrictEqual(miss.body.page.blocks.find(b => b.type === 'why').missing, ['Текст']);
+    const unpub = await api('POST', editUrl(editSeller.id, '/unpublish'), ownerTok);
+    assert.strictEqual(unpub.body.page.status, 'draft');
+  });
+
+  await test('123. Черновик лендинга без ключа OpenAI: из карточки, профиля, «Вопросов и ответов» и продуктов — без выдуманных отзывов и цен; повторно не перезаписывает', async () => {
+    const seller = await makeSeller('Черновик из карточки');
+    await db.run(`UPDATE projects SET offer = 'Питание без срывов за 4 недели', description = 'Разберём ваш день', price_label = '$49', faq = ? WHERE id = ?`,
+      [JSON.stringify([{ q: 'Можно вернуть деньги?', a: 'Да, 7 дней.' }]), seller.id]);
+    const r = await api('POST', editUrl(seller.id, '/draft'), ownerTok);
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    const page = r.body.page;
+    assert.strictEqual(page.status, 'draft', 'Черновик не публикуется');
+    assert.deepStrictEqual(page.blocks.map(b => b.type), ['hero', 'why', 'program', 'inside', 'about', 'reviews', 'pricing', 'faq', 'book']);
+    const by = (t) => page.blocks.find(b => b.type === t);
+    assert.strictEqual(by('hero').fields.title, 'Питание без срывов за 4 недели');
+    assert.strictEqual(by('hero').fields.subtitle, 'Разберём ваш день');
+    assert.deepStrictEqual(by('pricing').fields.items, [{ name: 'Черновик из карточки', price: '$49', points: [] }], 'Цена — только введённая экспертом');
+    assert(by('reviews').missing.length, 'Отзывов нет — блок помечен, ничего не выдумано');
+    assert.strictEqual(JSON.stringify(by('reviews').fields), JSON.stringify({ title: '' }));
+    assert.deepStrictEqual(by('why').missing, ['Заголовок', 'Текст'], 'Чего нет в карточке — пустое поле с точкой');
+    assert.deepStrictEqual(by('faq').missing, [], 'FAQ из карточки');
+    assert(by('faq').question.options.length >= 2);
+    assert.strictEqual(by('pricing').question.options[0].label, 'Черновик из карточки');
+    const again = await api('POST', editUrl(seller.id, '/draft'), ownerTok);
+    assert.strictEqual(again.status, 409);
+    assert.strictEqual(again.body.code, 'PAGE_EXISTS');
+
+    // С ИИ: тексты блоков от ИИ, но цены, отзывы и регалия под фото — только введённые экспертом
+    const aiSeller = await makeSeller('Черновик с ИИ');
+    await db.run(`UPDATE projects SET offer = 'Оффер эксперта', price_label = '$99' WHERE id = ?`, [aiSeller.id]);
+    const originalKey = config.openaiApiKey;
+    const realFetch = global.fetch;
+    config.openaiApiKey = 'sk-test-not-real';
+    global.fetch = async (url, options) => {
+      if (!String(url).includes('openai.com')) return realFetch(url, options);
+      const blocks = [
+        { type: 'hero', fields: { badge: 'Новинка', title: 'Заголовок от ИИ', subtitle: 'Подзаголовок', credential: 'Выдуманная регалия' }, question: { text: 'Что главное?', options: [{ label: 'А', answer: 'Ответ А', go: 'why' }, { label: 'Б', answer: 'Ответ Б', go: 'book' }] } },
+        { type: 'why', fields: { title: 'Почему', text: 'Потому что', items: [{ title: 'Раз', text: 'два' }] } },
+        { type: 'pricing', fields: { title: 'Цены', items: [{ name: 'Выдумка', price: '$1', points: [] }] } },
+        { type: 'reviews', fields: { title: 'Отзывы' }, reviews: [{ text: 'Выдуманный отзыв' }] }
+      ];
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ blocks }) } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    try {
+      const ai = await api('POST', editUrl(aiSeller.id, '/draft'), ownerTok);
+      assert.strictEqual(ai.status, 201, JSON.stringify(ai.body));
+      const get = (t) => ai.body.page.blocks.find(x => x.type === t);
+      assert.strictEqual(get('hero').fields.title, 'Заголовок от ИИ');
+      assert.strictEqual(get('hero').fields.credential, '', 'Регалию ИИ не пишет');
+      assert.strictEqual(get('hero').question.options.length, 2);
+      assert.strictEqual(get('why').fields.text, 'Потому что');
+      assert.deepStrictEqual(get('pricing').fields.items, [{ name: 'Черновик с ИИ', price: '$99', points: [] }], 'Цены — только эксперта');
+      assert(!JSON.stringify(ai.body.page).includes('Выдуманный отзыв') && !JSON.stringify(ai.body.page).includes('Выдумка'));
+    } finally {
+      config.openaiApiKey = originalKey;
+      global.fetch = realFetch;
+    }
+  });
+
+  await test('124. «Посмотреть как клиент» не попадает в цифры; цифры: открыли, ответили, спросили, перешли в чат, «Записаться», где уходят; шаблон — блоки задаёт автор', async () => {
+    const seller = await makeSeller('Цифры лендинга');
+    await db.run(`UPDATE projects SET faq = ? WHERE id = ?`, [JSON.stringify([{ q: 'Можно вернуть деньги?', a: 'Да, 7 дней.' }]), seller.id]);
+    const q = { text: 'Что главное?', options: [{ label: 'Срывы', answer: 'Понятно.' }, { label: 'Вес', answer: 'Ясно.' }] };
+    await api('PUT', editUrl(seller.id), ownerTok, { blocks: [
+      { type: 'hero', fields: { title: 'Есть спокойно' }, question: q },
+      { type: 'why', fields: { title: 'Почему', text: 'Привычки' }, question: q },
+      { type: 'faq', fields: {} },
+      { type: 'book', fields: {} }
+    ] });
+    await api('POST', editUrl(seller.id, '/publish'), ownerTok);
+    // Эксперт смотрит как клиент: открыл, ответил, спросил, нажал «Записаться» — ничего не считается
+    await api('POST', `/api/landing/${seller.slug}/view`, ownerTok, {});
+    await api('POST', `/api/landing/${seller.slug}/answer`, ownerTok, { blockId: 'hero', option: 0 });
+    await api('POST', `/api/landing/${seller.slug}/ask`, ownerTok, { text: 'Можно вернуть деньги?', currentBlockId: 'hero' });
+    await api('POST', `/api/landing/${seller.slug}/view`, ownerTok, { blockIndex: 3 });
+    await api('POST', `/api/landing/${seller.slug}/cta`, ownerTok, {});
+    const self = await db.get('SELECT entry FROM clients WHERE project_id = ? AND external_client_id = ?', [seller.id, landExpert.user.id]);
+    assert.strictEqual(self.entry, 'self', 'Проверочная переписка');
+    const page = await api('GET', `/api/landing/${seller.slug}`, ownerTok);
+    assert.strictEqual(page.body.isTeam, true, 'Страница знает, что это проверка');
+    let st = await api('GET', editUrl(seller.id, '/stats?days=7'), ownerTok);
+    assert.strictEqual(st.status, 200);
+    assert.deepStrictEqual([st.body.opened, st.body.answered, st.body.asked, st.body.toChat, st.body.ctaClicks], [0, 0, 0, 0, 0]);
+    assert(st.body.reach.every(x => x.people === 0));
+    // Настоящие люди: читатель без пропуска, гость (ответил, спросил, дошёл до 2-го блока), вошедший, написавший в чат
+    await api('POST', `/api/landing/${seller.slug}/view`, null, {});
+    const g = await newGuest();
+    await api('POST', `/api/landing/${seller.slug}/view`, g.token, {});
+    await api('POST', `/api/landing/${seller.slug}/answer`, g.token, { blockId: 'hero', option: 1 });
+    await api('POST', `/api/landing/${seller.slug}/ask`, g.token, { text: 'Можно вернуть деньги?', currentBlockId: 'why' });
+    await api('POST', `/api/landing/${seller.slug}/view`, g.token, { blockIndex: 1 });
+    const buyer = await landingLogin('landing.stats@example.com', g.token);
+    await api('POST', `/api/chat/${seller.slug}/messages`, buyer.token, { text: 'Хочу записаться' });
+    await api('POST', `/api/landing/${seller.slug}/cta`, null, {});
+    st = await api('GET', editUrl(seller.id, '/stats?days=30'), ownerTok);
+    assert.strictEqual(st.body.opened, 2, 'Открытия — и без пропуска');
+    assert.strictEqual(st.body.answered, 1);
+    assert.strictEqual(st.body.asked, 1);
+    assert.strictEqual(st.body.toChat, 1, 'Вошёл и написал в чат');
+    assert.strictEqual(st.body.ctaClicks, 1);
+    assert.deepStrictEqual(st.body.reach.map(x => [x.id, x.people]), [['hero', 1], ['why', 1], ['faq', 0], ['book', 0]]);
+    // В «Клиентах» — пометка «с лендинга» и последний блок
+    const clients = await api('GET', `/api/projects/${seller.id}/clients`, ownerTok);
+    const lead = clients.body.find(c => c.external_client_id === buyer.user.id);
+    assert.strictEqual(lead.entry, 'landing');
+    assert.strictEqual(lead.landing_stop, 'Почему так');
+
+    // Шаблон: лендинг продавца шаблона копируется при запуске; эксперт заполняет, но набор блоков не меняет
+    await db.run(`INSERT INTO landing_pages (project_id, status, blocks, chips) VALUES ('tmp-none', 'draft', '[]', '[]')`).catch(() => {});
+    const target = await makeSeller('Купленный шаблон');
+    const copied = await require('../server/services/landing-editor').copyFromTemplate(seller.id, target.id, 'rf_test');
+    assert.strictEqual(copied, true);
+    let t = await api('GET', editUrl(target.id), ownerTok);
+    assert.strictEqual(t.body.page.locked, true);
+    assert.strictEqual(t.body.page.status, 'draft');
+    const filled = t.body.page.blocks.map(b => ({ id: b.id, type: b.type, on: b.on, fields: b.type === 'hero' ? { title: 'Мой текст' } : b.fields, question: b.question }));
+    t = await api('PUT', editUrl(target.id), ownerTok, { blocks: filled });
+    assert.strictEqual(t.status, 200, 'Заполнить можно');
+    assert.strictEqual(t.body.page.blocks[0].fields.title, 'Мой текст');
+    for (const changed of [filled.slice(0, -2).concat(filled.slice(-1)), [filled[0], filled[2], filled[1], filled[3]], [...filled.slice(0, -1), { type: 'inside' }, filled[filled.length - 1]], filled.map(b => (b.type === 'why' ? { ...b, on: false } : b))]) {
+      const res = await api('PUT', editUrl(target.id), ownerTok, { blocks: changed });
+      assert.strictEqual(res.status, 403);
+      assert.strictEqual(res.body.code, 'STRUCTURE_LOCKED');
+    }
+    config.features = savedFeatures;
+  });
+
   await new Promise(resolve => httpServer.close(resolve));
 
   console.log('\n------------------------------------------------------');
