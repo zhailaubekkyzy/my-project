@@ -93,7 +93,7 @@ async function search(meId, query) {
   const title = `%${esc(key.charAt(0).toUpperCase() + key.slice(1))}%`;
   const rows = await db.all(
     `SELECT u.* FROM users u
-     WHERE u.id <> ? AND u.is_demo = 0 AND u.status <> 'blocked' AND COALESCE(u.hidden_from_search, 0) = 0
+     WHERE u.id <> ? AND u.is_demo = 0 AND COALESCE(u.is_guest, 0) = 0 AND u.status <> 'blocked' AND COALESCE(u.hidden_from_search, 0) = 0
        AND (LOWER(u.display_name) LIKE ? ESCAPE '\\' OR u.display_name LIKE ? ESCAPE '\\'
             OR LOWER(COALESCE(u.username, '')) LIKE ? ESCAPE '\\'
             OR LOWER(COALESCE(u.profile, '')) LIKE ? ESCAPE '\\' OR COALESCE(u.profile, '') LIKE ? ESCAPE '\\')

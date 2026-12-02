@@ -6,16 +6,16 @@
 
 ## Цифры
 
-- **Миграций:** 39 (`001_initial_schema` … `039_payments`, папка `server/db/migrations/`).
-- **Таблиц:** 68 (с 27 нояб. +7 таблиц оплат, миграция 039). В спецификации написано 62: `businesses_new` в миграции 030 — временное имя, оно переименовано в `businesses`.
+- **Миграций:** 42 (`001_initial_schema` … `042_user_time_zone`, папка `server/db/migrations/`).
+- **Таблиц:** 70 (с 27 нояб. +7 таблиц оплат, миграция 039; с 30 нояб. +2 живого лендинга, миграция 041). В спецификации написано 62: `businesses_new` в миграции 030 — временное имя, оно переименовано в `businesses`.
 
-## Таблицы (68)
+## Таблицы (70)
 
 | Группа | Таблицы |
 |---|---|
 | Люди и вход | `users`, `auth_identities`, `email_codes`, `push_subscriptions`, `email_notifications`, `media` |
 | Бизнес и Мозг | `businesses`, `business_members`, `products`, `brain_materials`, `brain_chunks`, `consultant_materials`, `seller_answers`, `seller_notes`, `niches` |
-| AI-продавцы (в коде SI-продавцы, `projects`) | `projects`, `project_slug_aliases`, `tracked_links`, `link_visits`, `card_views`, `reviews` |
+| AI-продавцы (в коде SI-продавцы, `projects`) | `projects`, `project_slug_aliases`, `tracked_links`, `link_visits`, `card_views`, `reviews`, `landing_pages`, `landing_progress` |
 | Клиенты и переписка | `clients`, `conversations`, `client_events`, `direct_inquiries`, `payment_receipts`, `voice_messages`, `broadcasts`, `broadcast_recipients`, `meetings`, `calendar_hosts`, `calendar_settings` |
 | Шаблоны | `ready_funnels`, `funnel_purchases` |
 | Бадди и уведомления | `notifications`, `buddy_reminders`, `scheduler_jobs` |
@@ -24,9 +24,30 @@
 | Поддержка | `staff`, `feedback`, `error_log`, `admin_actions` |
 | Старые (первая версия) | `funnel_templates`, `funnel_subscriptions`, `project_members`, `platform_subscriptions` |
 
+## Telegram выключен (1 дек.)
+
+Решение владелицы: SmartFlow отделяется от Telegram. Выключено везде, код сохранён (`TELEGRAM_ENABLED`,
+`window.SF_TELEGRAM_ENABLED`) — подробно `docs/ARCHITECTURE.md`, «Telegram выключен». Юр. документы v1.2.
+
+## Живой лендинг (30 нояб.)
+
+ТЗ — `docs/LIVE-LANDING.md`. Сделаны шаги 1–3 из 5 (раздел 16): миграция 041, гость без входа (`POST /api/landing/guest`),
+перенос гостевых переписок при входе, уборка гостей «будильником» (`guest-cleanup`); сервер страницы
+(`GET /api/landing/:slug`), вопросы после блоков (`/answer`), окошки «Под вас» с ИИ и лимитами (`/ask`), докуда дошёл
+(`/view`). **Шаг 3 (2 дек.)** — экран клиента `app.techsmartflow.com/l/<slug>`: блоки, вопросы после блоков, окошки
+«Под вас», трек, «Вы остановились», шторка входа и переход в «Чаты» с перенесённой перепиской, по-английски при `?lang=en`.
+**Шаг 4 (2 дек.)** — редактор в Офисе: Настройки → Мои бизнесы → Офис → продавец → «Лендинг» (флаг `live-landing`):
+черновик из карточки и Мозга, правка блоков и вопросов, подсказки, публикация, цифры; у купленного шаблона набор блоков
+задаёт автор. Чтобы включить: Railway → `FEATURES` дописать `live-landing:beta` (только `BETA_USERS`) или `live-landing:all`.
+Осталось: шаг 5 (документы: `spec.md` — раздел «Живой лендинг»).
+Отличия от ТЗ (уточнены при сдаче шага 3, ТЗ раздел 16): время записи выбирается в обычном окне записи в «Чатах»,
+а не внутри блока «Запись»; подпись окошка — «· ответ ИИ» (род не угадываем); подсказки внизу 44 px (а не 38);
+«Подождите ответ» — внутри поля. События аналитики лендинга не отправляются — ждут утверждения названий владелицей
+(ТЗ, раздел 14). Turnstile на странице не подключён (нет ключа сборки `TURNSTILE_SITE_KEY`; без ключа сервер не проверяет).
+
 ## Флаги «сначала одному человеку» (`FEATURES` в Railway)
 
-В коде шесть флагов: `funnels` (шаблоны), `quick-start` (быстрый старт), `card-cta` (кнопка на карточке), `new-chat`, `payments_whop` (оплата через Whop продавцу; с 27 нояб. открывает Офис → «Выплаты»), `design-v2` (новый вид: дизайн-система, 27 нояб.; включать `design-v2:beta`).
+В коде семь флагов: `live-landing` (редактор живого лендинга в Офисе, 2 дек.), `funnels` (шаблоны), `quick-start` (быстрый старт), `card-cta` (кнопка на карточке), `new-chat`, `payments_whop` (оплата через Whop продавцу; с 27 нояб. открывает Офис → «Выплаты», с 28 нояб. — подписку на шаблон через Whop), `design-v2` (новый вид: дизайн-система, 27 нояб.; включать `design-v2:beta`).
 Как они выставлены в Railway, из кода не видно. **Владелице:** Railway → сервис → Variables → `FEATURES` — пришлите
 строку (это не секрет), запишем сюда.
 

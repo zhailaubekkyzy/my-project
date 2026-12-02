@@ -60,6 +60,8 @@ async function forUser(userId) {
   return {
     env: config.appEnv,
     appLink: telegramBot.miniAppLink(),
+    // Telegram включён на сервере (config.telegramEnabled); выключен — ссылки на сайт, без бота
+    telegram: config.telegramEnabled,
     features: await featuresFor(userId)
   };
 }

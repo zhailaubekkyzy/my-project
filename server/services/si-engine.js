@@ -491,8 +491,65 @@ async function isOffer({ project, text }) {
   }
 }
 
+// ---------- Живой лендинг (docs/LIVE-LANDING.md, раздел 13) ----------
+const LANDING_RULES = [
+  '',
+  'Сейчас ты отвечаешь НЕ в чате, а на странице эксперта (лендинг): ответ появится окошком «Под вас» прямо на странице,',
+  'перед блоком страницы, который отвечает на вопрос. Кнопок чата там нет: не упоминай «Связаться с человеком»,',
+  '«Поделиться контактом», «Отправить чек», «Купить» в чате и запись в чате.',
+  'Правила ответа:',
+  '- Коротко: 1–3 предложения, до 350 знаков. Обращайся к человеку, без приветствия и подписи.',
+  '- Отвечай только по блокам этой страницы (ниже, с их id), материалам и «Вопросам и ответам» эксперта, тому, что человек',
+  '  выбрал на странице, и вашей переписке. Ничего не выдумывай: ни цифр, ни цен, ни отзывов, ни сроков.',
+  '- Не обещай результат. Здоровье, беременность, кормление, лекарства, диагнозы — не советуй: скажи, что сначала нужно',
+  '  посоветоваться с врачом, и передай вопрос эксперту (handoff: true).',
+  '- Не знаешь ответа — честно скажи, что передашь вопрос эксперту, и поставь handoff: true. Не угадывай.',
+  '- Укажи blockId — id блока страницы, который лучше всего отвечает на вопрос (из списка ниже), или null.',
+  '- options — 0–4 коротких (до 40 знаков) варианта ответа человека, только если ты сам задал вопрос.',
+  '- recommendProduct — id продукта из блока цен, если ты советуешь конкретный продукт, иначе null.',
+  'Ответь строго JSON без пояснений: {"answer": "…", "blockId": "id|null", "options": [], "recommendProduct": null, "handoff": false}'
+].join('\n');
+
+/**
+ * Ответ ИИ в окошке «Под вас». pageText — блоки страницы текстом (с id), answers — что человек выбрал в вопросах.
+ * Возвращает { answer, blockId, options, recommendProduct, handoff } или null (нет ключа / ошибка / битый ответ):
+ * тогда сервер отвечает запасным путём (FAQ или передача эксперту), без выдумок.
+ */
+async function generateLandingReply({ project, expertName, pageText, history = [], userText, knowledge = [], answers = {} }) {
+  if (!isConfigured()) return null;
+  const chosen = Object.entries(answers || {}).map(([k, v]) => `${k}: ${v}`).join('; ');
+  const system = [
+    buildSystemPrompt(project, expertName, knowledge),
+    LANDING_RULES,
+    '',
+    'Блоки страницы:',
+    String(pageText || '').slice(0, 6000),
+    chosen ? `\nЧто человек выбрал на странице: ${chosen.slice(0, 500)}` : ''
+  ].join('\n');
+  const messages = [{ role: 'system', content: system }];
+  for (const m of history.slice(-HISTORY_LIMIT)) {
+    if (!m.text) continue;
+    if (m.sender === 'client') messages.push({ role: 'user', content: m.text });
+    else if (m.sender === 'ai') messages.push({ role: 'assistant', content: m.text });
+    else if (m.sender === 'expert_human') messages.push({ role: 'system', content: `Эксперт лично написал(а) клиенту: «${m.text}»` });
+  }
+  messages.push({ role: 'user', content: String(userText).slice(0, 2000) });
+  const raw = await callOpenAI(messages, { model: config.landingModel, response_format: { type: 'json_object' } });
+  if (!raw) return null;
+  const data = parseJson(raw, null);
+  if (!data || typeof data !== 'object' || !String(data.answer || '').trim()) return null;
+  return {
+    answer: String(data.answer).trim(),
+    blockId: data.blockId ? String(data.blockId) : null,
+    options: Array.isArray(data.options) ? data.options : [],
+    recommendProduct: data.recommendProduct ? String(data.recommendProduct) : null,
+    handoff: data.handoff === true
+  };
+}
+
 module.exports = {
   takeAskExpert,
+  generateLandingReply,
   openerTask,
   callOpenAI,
   analyzeTurn,

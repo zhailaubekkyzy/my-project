@@ -1,16 +1,16 @@
 ---
 title: Smartflow Terms of Service
-version: v1.1
-date: 2026-11-27
+version: v1.2
+date: 2026-12-01
 ---
 
 # Smartflow Terms of Service
 
-**Version v1.1 · November 27, 2026**
+**Version v1.2 · December 1, 2026**
 
 ## 1. Agreement
 
-These Terms are an agreement between you and [Smartflow, Inc.], [registered address] ("Smartflow", "we"). They cover the Smartflow Telegram Mini App, techsmartflow.com and related services (the "Services"). By creating an account or using the Services, you accept these Terms and our Privacy Policy.
+These Terms are an agreement between you and [Smartflow, Inc.], [registered address] ("Smartflow", "we"). They cover the Smartflow web app at app.techsmartflow.com, the website techsmartflow.com and related services (the "Services"). By creating an account or using the Services, you accept these Terms and our Privacy Policy.
 
 **Operator before incorporation.** Until [Smartflow, Inc.] is formed, the Services are operated by Individual Entrepreneur Gulsara (Tomiris) Zhailaubekkyzy, [IE address], Kazakhstan, BIN [number], and "Smartflow" means that operator. You agree that the operator may assign these Terms to [Smartflow, Inc.] once it is formed. We will notify you when this happens.
 
@@ -38,11 +38,13 @@ The Services are in early access (beta) for the first 100 users. During beta, Sm
 
 ## 5. Payments between users
 
-**Two ways to get paid.** A seller (a business, expert, marketer or community author) can be paid directly, through its own payment link, or through Smartflow's payment checkout. Payments through Smartflow are processed by our licensed payment provider, Whop, Inc. ("Whop"). Smartflow never sees or stores full card details. Checkout is available only on techsmartflow.com, not inside the Telegram Mini App.
+**Two ways to get paid.** A seller (a business, expert, marketer or community author) can be paid directly, through its own payment link, or through Smartflow's payment checkout. Payments through Smartflow are processed by our licensed payment provider, Whop, Inc. ("Whop"). Smartflow never sees or stores full card details. Checkout is available only on techsmartflow.com. Prices for checkout through Smartflow are in US dollars.
 
 **The seller is the merchant.** When a buyer pays through Smartflow, the money is charged directly to the seller's own Whop account. The seller is the merchant of record: it sells the product or service and is responsible for delivering it, for its prices, invoices, taxes and consumer-law duties, and for refunds and disputes (chargebacks). Smartflow is a platform that connects buyers and sellers. It is not the seller and is not a party to the sale. Checkout shows the seller's name and refund policy before payment.
 
-**Getting paid through Smartflow.** To accept payments through Smartflow, a seller must connect payouts: create a Whop account through Smartflow, pass Whop's identity verification (KYC) and accept Whop's terms. Whop pays the seller out. Each product sold through Smartflow must state a refund policy and an access period.
+**Getting paid through Smartflow.** To accept payments through Smartflow, a seller must connect payouts: create a Whop account through Smartflow, pass Whop's identity verification (KYC) and accept Whop's terms. Whop pays the seller out. Each product sold through Smartflow must state a refund policy and an access period: a subscription, a number of days, or access without a time limit.
+
+**Subscriptions and access.** Access opens when Whop confirms the payment. A subscription renews automatically through Whop at the price shown at checkout until the buyer cancels it; the buyer can cancel at any time, and access lasts until the end of the period already paid. If a payment is fully refunded, or a dispute (chargeback) ends with the money returned to the buyer, access to what was bought ends. While a dispute is open, access stays.
 
 **Platform fee.** Smartflow keeps a platform fee from each payment that goes through its checkout. The current fee is shown to the seller before it starts selling. A change of the fee applies only to new purchases and new subscriptions, not to ones already made.
 
@@ -83,13 +85,13 @@ You must not:
 - harass, impersonate others, or share content that is hateful, sexual or violent;
 - upload content that infringes someone's copyright, trademark or other rights;
 - break, overload, scrape or reverse engineer the Services, or get around limits;
-- break Telegram's, Google's, OpenAI's or Whop's terms through the Services.
+- break Google's, OpenAI's or Whop's terms through the Services.
 
 We may remove content, turn off payments through Smartflow or suspend accounts that break these rules. You can report a breach to our support team from any card, profile or chat.
 
 ## 9. Third-party services
 
-The Services run on Telegram and connect to Google, OpenAI, Whop and other providers. Their own terms apply to your use of them, and we are not responsible for their outages or changes.
+The Services connect to Google, OpenAI, Whop and other providers. Their own terms apply to your use of them, and we are not responsible for their outages or changes.
 
 **Sanctions and export.** You confirm that you are not on a US, EU or UN sanctions list and are not located in a country or region under comprehensive US sanctions. You will not use the Services in a country where a provider we rely on, such as OpenAI, does not offer its services. We may limit access by country to comply with these rules.
 
@@ -144,6 +146,6 @@ We will remove or disable the material and tell the user who posted it. That use
 - **Assignment.** We may assign these Terms to an affiliate or successor, including [Smartflow, Inc.]. You may not assign them without our written consent.
 - **Severability.** If a part of these Terms is invalid, the rest stays in force.
 - **No waiver.** If we do not enforce a right, we have not given it up.
-- **Force majeure.** We are not liable for delays caused by events beyond our reasonable control, such as outages of Telegram, hosting or AI providers.
-- **Notices.** We send notices to the email or Telegram account linked to your profile.
+- **Force majeure.** We are not liable for delays caused by events beyond our reasonable control, such as outages of hosting, payment or AI providers.
+- **Notices.** We send notices to the email linked to your profile and in the app.
 - **Language.** If these Terms are translated, the English version controls.

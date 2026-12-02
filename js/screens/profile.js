@@ -261,7 +261,7 @@
     return `
       <div class="glass-card-3d p-3.5 space-y-2 text-xs">
         ${r && r.partner ? SF.partnerMedal(r.brought, { size: 72 }) : ''}
-        <div class="font-bold text-ink flex items-center gap-1">Пригласить в SmartFlow${SF.info('Ваша личная ссылка. Кто впервые придёт в SmartFlow по ней или по ссылкам ваших SI-продавцов — засчитается вам. Отправьте в любое приложение: WhatsApp, Instagram, Telegram. Друг попадёт сразу к своему Бадди.')}</div>
+        <div class="font-bold text-ink flex items-center gap-1">Пригласить в SmartFlow${SF.info('Ваша личная ссылка. Кто впервые придёт в SmartFlow по ней или по ссылкам ваших SI-продавцов — засчитается вам. Отправьте в любое приложение: WhatsApp, Instagram и другие. Друг попадёт сразу к своему Бадди.')}</div>
         <div class="p-2.5 rounded-xl bg-sunken border border-line space-y-1">
           <div class="text-[11px] font-semibold text-ink-2">Что вы получаете</div>
           <div class="text-[11px] text-ink-2">• ${r ? r.partnerMin : 10} человек перешли по ссылке — вы получаете знак «SMARTFLOW PARTNER»: он виден рядом с вашим фото и именем везде в SmartFlow</div>
@@ -324,7 +324,7 @@
     await SF.actions.saveInviteText();
   };
 
-  // "Отправить": the phone's own share sheet (WhatsApp, Instagram, Telegram, mail…); where there is none
+  // "Отправить": the phone's own share sheet (WhatsApp, Instagram, mail…); where there is none
   // (some Android Telegram versions) — the text is copied to paste anywhere
   SF.actions.shareInvite = async () => {
     const r = window.funnelStore.data.remote.referral;

@@ -14,6 +14,8 @@ process.env.DB_FILE = TEST_DB_FILE;
 const TEST_DRIVER = process.env.TEST_DATABASE_URL ? 'postgres' : 'sqlite';
 process.env.DB_DRIVER = TEST_DRIVER;
 if (TEST_DRIVER === 'postgres') process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+// Most tests were written with Telegram on; the «Telegram выключен» test switches config.telegramEnabled off itself
+process.env.TELEGRAM_ENABLED = '1';
 // Fake token: tests only need a value to sign initData with. Never put a real bot token here.
 process.env.TELEGRAM_BOT_TOKEN = '1234567890:TEST_ONLY_fake_bot_token_not_real';
 process.env.JWT_SECRET = 'sf_test_jwt_secret_key_stage1_testing_12345';
@@ -4446,7 +4448,7 @@ async function runAllTests() {
       assert.strictEqual(row.provider, 'whop');
       assert.strictEqual(row.provider_env, 'sandbox');
       assert.strictEqual(row.type, 'payment.succeeded');
-      assert.strictEqual(row.status, 'ignored', 'Step 0: no handler yet');
+      assert.strictEqual(row.status, 'processed', 'Step 3: the handler looks for our order (none here — nothing changes)');
       const again = await send(body, good);
       assert.strictEqual(again.status, 200);
       assert.strictEqual((await again.json()).duplicate, true, 'The same webhook twice — processed once');
@@ -4549,14 +4551,14 @@ async function runAllTests() {
 
   await test('93. Юридические документы: /privacy, /terms, /dpa, /dmca с версией и датой, раздел DMCA по якорю', async () => {
     const legalDocs = require('../server/services/legal-docs');
-    assert.deepStrictEqual(legalDocs.versions(), { privacy: 'v1.1', terms: 'v1.1', dpa: 'v1.1' });
+    assert.deepStrictEqual(legalDocs.versions(), { privacy: 'v1.2', terms: 'v1.2', dpa: 'v1.2' });
     for (const [slug, title] of [['privacy', 'Smartflow Privacy Policy'], ['terms', 'Smartflow Terms of Service'], ['dpa', 'Smartflow Data Processing Addendum']]) {
       const res = await fetch(`${baseUrl}/${slug}`);
       assert.strictEqual(res.status, 200, slug);
       assert.ok(/text\/html/.test(res.headers.get('content-type')), slug);
       const html = await res.text();
       assert.strictEqual((html.match(/<h1/g) || []).length, 1, `${slug}: one title`);
-      assert.ok(html.includes(title) && html.includes('Version 1.1 · Effective November 27, 2026'), slug);
+      assert.ok(html.includes(title) && html.includes('Version 1.2 · Effective December 1, 2026'), slug);
       // Footer on every page: Privacy and Terms links (Google sign-in verification)
       assert.ok(html.includes('href="/privacy"') && html.includes('href="/terms"'), `${slug}: footer`);
       assert.ok(!html.includes('<script'), `${slug}: no scripts`);
@@ -4848,6 +4850,7 @@ async function runAllTests() {
           return json(checkout);
         }
         if (path === '/checkout_configurations/ch_98') return json(checkout);
+        if (path === '/products' && options.method === 'POST') return json({ id: 'prod_98' });
         if (path.startsWith('/payments?')) return json({ data: payments, page_info: {} });
         const m = path.match(/^\/payments\/([^/]+)\/fees$/);
         if (m) return json({ data: fees[m[1]] || [] });
@@ -4886,6 +4889,7 @@ async function runAllTests() {
       assert.strictEqual(create.body.variant.initial_price, 5);
       assert.strictEqual(create.body.variant.renewal_price, 5);
       assert.strictEqual(create.body.variant.application_fee_amount, 0.05, 'SmartFlow 1%');
+      assert.strictEqual(create.body.variant.product_id, 'prod_98', 'Whop needs a product for a subscription');
       const order = await db.get("SELECT * FROM payment_orders WHERE kind = 'fee_test' AND status <> 'canceled' ORDER BY created_at DESC LIMIT 1");
       assert.strictEqual(order.subject_id, 'plan_98');
       assert.strictEqual(Number(order.platform_fee_bps), 100);
@@ -5219,13 +5223,1116 @@ async function runAllTests() {
     assert.ok(app.includes('if (SF.ds) SF.ds.apply();') && app.includes('SF.ds.count(badges[t.id])'));
   });
 
+  // ---------- Оплаты через Whop, шаг 3а: подписка эксперта на шаблон маркетолога ----------
+  const whopSetup = async () => {
+    const config = require('../server/config');
+    const saved = { whop: config.payments.whop, bps: config.payments.platformFeeBps, features: config.features, fetch: global.fetch };
+    config.payments.whop = { ...saved.whop, env: 'sandbox', apiBase: 'https://sandbox-api.whop.com/api/v1', apiKey: 'whop_test_key_3a_24680', webhookSecret: 'ws_3a_not_real_secret', envProblem: null };
+    config.payments.platformFeeBps = 100;
+    config.features = ['funnels:all', 'payments_whop:all'];
+    const calls = [];
+    const state = { fees: {}, payments: {}, products: 0, checkouts: 0 };
+    global.fetch = async (url, options = {}) => {
+      const u = String(url);
+      if (!u.startsWith('https://sandbox-api.whop.com/')) return saved.fetch(url, options);
+      const path = u.replace('https://sandbox-api.whop.com/api/v1', '');
+      const body = options.body ? JSON.parse(options.body) : null;
+      calls.push({ method: options.method, path, body });
+      const json = (b) => new Response(JSON.stringify(b), { status: 200 });
+      if (path === '/products' && options.method === 'POST') { state.products++; return json({ id: `prod_${state.products}` }); }
+      if (path === '/checkout_configurations' && options.method === 'POST') {
+        state.checkouts++;
+        return json({ id: `ch_${state.checkouts}`, purchase_url: `https://sandbox.whop.com/checkout/ch_${state.checkouts}`, variant: { id: `plan_${state.checkouts}` } });
+      }
+      let m = path.match(/^\/payments\/([^/]+)\/fees$/);
+      if (m) return json({ data: state.fees[m[1]] || [] });
+      m = path.match(/^\/payments\/([^/?]+)$/);
+      if (m) return json(state.payments[m[1]] || { id: m[1] });
+      return new Response('{}', { status: 404 });
+    };
+    const restore = () => {
+      config.payments.whop = saved.whop;
+      config.payments.platformFeeBps = saved.bps;
+      config.features = saved.features;
+      global.fetch = saved.fetch;
+    };
+    return { config, calls, state, restore };
+  };
+  const whopHook = async (type, data, id) => {
+    const whop = require('../server/services/payments/whop');
+    const body = JSON.stringify({ id, type, timestamp: new Date().toISOString(), data });
+    const ts = String(Math.floor(Date.now() / 1000));
+    return fetch(baseUrl + '/api/payments/webhooks/whop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'webhook-id': id, 'webhook-timestamp': ts, 'webhook-signature': whop.signWebhook(body, { id, timestamp: ts }) },
+      body
+    });
+  };
+  const appFee = (amount) => [{ origin: 'whop_processing_fee', amount: { amount: '0.90', decimals: 2 } }, { origin: 'application_fee', amount: { amount, decimals: 2 } }];
+  let shop3a = null;
+
+  // Payments notify in the background (a failed notification must not break a payment): wait for the row up to 3 s
+  const eventually = async (fn, ms = 3000) => {
+    const until = Date.now() + ms;
+    for (;;) {
+      const v = await fn();
+      if (v || Date.now() > until) return v;
+      await new Promise(r => setTimeout(r, 50));
+    }
+  };
+  await test('103. Шаблон с оплатой через SmartFlow: цена в $ и политика возврата, страница оплаты Whop на подаккаунте маркетолога', async () => {
+    const w = await whopSetup();
+    try {
+      const mk = await tokenFor({ id: 1030001, first_name: 'Маркетолог', last_name: 'Whop' });
+      const mkId = authService.verifySessionToken(mk).userId;
+      const ex = await tokenFor({ id: 1030002, first_name: 'Эксперт', last_name: 'Whop' });
+      const noPayouts = await tokenFor({ id: 1030003, first_name: 'Без', last_name: 'Выплат' });
+      const src = (await api('POST', '/api/projects/quick-start', mk, { goal: 'sell', about: 'маркетолог', offer: 'Курс', priceLabel: '$29', link: 'https://pay.example.com/a' })).body;
+      const src2 = (await api('POST', '/api/projects/quick-start', noPayouts, { goal: 'sell', about: 'маркетолог', offer: 'Курс', priceLabel: '$29', link: 'https://pay.example.com/b' })).body;
+      const base = { projectId: src.id, title: 'Подписка на шаблон', niche: 'Коучинг', description: 'О шаблоне', result: 'Результат', priceType: 'monthly', priceLabel: '$29 в месяц' };
+      const post = (body, token = mk) => api('POST', '/api/ready-funnels', token, body);
+
+      // Payouts not ready yet: without a link — no
+      assert.strictEqual((await post({ ...base, priceAmount: '29', refundPolicy: '7 дней' })).status, 400, 'No ready payouts — the own link is still needed');
+      await db.run(`INSERT INTO payment_accounts (id, user_id, provider, provider_env, provider_account_id, status) VALUES ('pac_3a_mk', ?, 'whop', 'sandbox', 'biz_mk_3a', 'ready')`, [mkId]);
+      assert.strictEqual((await post({ ...base })).status, 400, 'No price and no link');
+      assert.strictEqual((await post({ ...base, priceAmount: 'abc', refundPolicy: '7 дней' })).body.message, 'Цена — число в долларах, например 29 или 29.90');
+      assert.strictEqual((await post({ ...base, priceAmount: '0.5', refundPolicy: '7 дней' })).status, 400, 'From $1');
+      assert.strictEqual((await post({ ...base, priceAmount: '29' })).body.message, 'Напишите политику возврата — покупатель увидит её перед оплатой');
+      const created = await post({ ...base, priceAmount: '29', refundPolicy: 'Возврат в течение 7 дней, если шаблон не подключали' });
+      assert.strictEqual(created.status, 201, JSON.stringify(created.body));
+      const funnel = created.body.funnel;
+      assert.strictEqual(funnel.priceMinor, 2900);
+      // Another marketer without payouts: the link is still required
+      assert.strictEqual((await post({ ...base, projectId: src2.id, priceAmount: '29', refundPolicy: '7 дней' }, noPayouts)).status, 400);
+
+      // The expert sees the payment window
+      let page = (await api('GET', `/api/ready-funnels/${funnel.id}`, ex)).body.funnel;
+      assert.deepStrictEqual(page.online, { priceMinor: 2900, currency: 'usd', priceLabel: '$29 / мес', refundPolicy: 'Возврат в течение 7 дней, если шаблон не подключали', recurring: true });
+      // Flag off for the seller — the old way
+      w.config.features = ['funnels:all'];
+      assert.strictEqual((await api('GET', `/api/ready-funnels/${funnel.id}`, ex)).body.funnel.online, null);
+      assert.strictEqual((await api('POST', `/api/ready-funnels/${funnel.id}/checkout`, ex)).body.code, 'SELLER_NOT_READY');
+      w.config.features = ['funnels:all', 'payments_whop:all'];
+
+      assert.strictEqual((await api('POST', `/api/ready-funnels/${funnel.id}/checkout`, mk)).body.code, 'OWN', 'Not one’s own');
+      const res = await api('POST', `/api/ready-funnels/${funnel.id}/checkout`, ex);
+      assert.strictEqual(res.status, 201, JSON.stringify(res.body));
+      assert.strictEqual(res.body.url, 'https://sandbox.whop.com/checkout/ch_1');
+      const product = w.calls.find(c => c.path === '/products');
+      assert.strictEqual(product.body.account_id, 'biz_mk_3a', 'The product is on the marketer’s sub-account');
+      const ch = w.calls.find(c => c.path === '/checkout_configurations');
+      assert.strictEqual(ch.body.variant.account_id, 'biz_mk_3a', 'Direct charge to the marketer');
+      assert.strictEqual(ch.body.variant.product_id, 'prod_1');
+      assert.strictEqual(ch.body.variant.billing_type, 'renewal');
+      assert.strictEqual(ch.body.variant.billing_period, 30);
+      assert.strictEqual(ch.body.variant.initial_price, 29);
+      assert.strictEqual(ch.body.variant.renewal_price, 29);
+      assert.strictEqual(ch.body.variant.currency, 'usd');
+      assert.strictEqual(ch.body.variant.application_fee_amount, 0.29, 'SmartFlow 1%');
+      const order = await db.get('SELECT * FROM payment_orders WHERE id = ?', [res.body.orderId]);
+      assert.strictEqual(ch.body.metadata.smartflow_order, order.id);
+      assert.strictEqual(order.status, 'pending');
+      assert.strictEqual(order.kind, 'template_subscription');
+      assert.strictEqual(Number(order.amount_minor), 2900);
+      assert.strictEqual((await db.get('SELECT whop_product_id FROM ready_funnels WHERE id = ?', [funnel.id])).whop_product_id, 'sandbox:biz_mk_3a:prod_1', 'Kept with the mode and the sub-account');
+      // Pressed again: the product is not made twice
+      await api('POST', `/api/ready-funnels/${funnel.id}/checkout`, ex);
+      assert.strictEqual(w.state.products, 1);
+      // Nothing is open before Whop says «paid»
+      page = (await api('GET', `/api/ready-funnels/${funnel.id}`, ex)).body.funnel;
+      assert.strictEqual(page.myPurchase, null);
+      assert(!JSON.stringify(w.calls).includes('whop_test_key_3a') && !JSON.stringify(res.body).includes('whop_test_key_3a'));
+      shop3a = { mk, mkId, ex, exId: authService.verifySessionToken(ex).userId, funnelId: funnel.id, orderId: order.id };
+    } finally {
+      w.restore();
+    }
+  });
+
+  await test('104. Вебхук «оплачено» открывает шаблон один раз, продления продлевают, без комиссии — предупреждение, спор', async () => {
+    assert(shop3a, 'test 103 made the order');
+    const w = await whopSetup();
+    const savedAdmins = require('../server/config').adminUsers;
+    try {
+      const { ex, exId, mkId, funnelId, orderId } = shop3a;
+      w.state.fees.pay_3a_1 = appFee('0.29');
+      const paid = { id: 'pay_3a_1', status: 'paid', billing_reason: 'subscription_create', total: { amount: '29.00', decimals: 2 }, paid_at: new Date().toISOString(), membership_id: 'mem_3a', metadata: { smartflow_order: orderId } };
+      assert.strictEqual((await whopHook('payment.succeeded', paid, 'msg_3a_1')).status, 200);
+      let p = await db.get('SELECT * FROM funnel_purchases WHERE expert_id = ? AND funnel_id = ?', [exId, funnelId]);
+      assert.strictEqual(p.status, 'active');
+      assert.strictEqual(p.payment_order_id, orderId);
+      const toDate = require('../server/services/payments/checkout').toDate;
+      const days = (toDate(p.paid_until) - Date.now()) / 86400000;
+      assert(days > 31 && days < 33, `Paid for a month + 2 days of grace (${days})`);
+      const order = await db.get('SELECT * FROM payment_orders WHERE id = ?', [orderId]);
+      assert.strictEqual(order.status, 'paid');
+      assert.strictEqual(order.provider_membership_id, 'mem_3a');
+      const shares = await db.all('SELECT role, amount_minor FROM payment_shares WHERE order_id = ? ORDER BY role', [orderId]);
+      assert.deepStrictEqual(shares.map(s => [s.role, Number(s.amount_minor)]), [['platform', 29], ['seller', 2871]]);
+      assert(await eventually(() => db.get(`SELECT id FROM notifications WHERE user_id = ? AND text LIKE '%Оплата прошла%'`, [exId])), 'The expert is told');
+      assert(await eventually(() => db.get(`SELECT id FROM notifications WHERE user_id = ? AND text LIKE '%Новая подписка%'`, [mkId])), 'The marketer is told');
+
+      // The same payment again (another delivery id): no second charge, no second purchase
+      assert.strictEqual((await whopHook('payment.succeeded', paid, 'msg_3a_1b')).status, 200);
+      assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM payment_charges WHERE order_id = ?', [orderId])).n), 1);
+      assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM funnel_purchases WHERE expert_id = ? AND funnel_id = ?', [exId, funnelId])).n), 1);
+      // The expert's page: bought, renews by itself; paying again is not offered
+      const page = (await api('GET', `/api/ready-funnels/${funnelId}`, ex)).body.funnel;
+      assert.strictEqual(page.myPurchase.status, 'active');
+      assert.strictEqual(page.myPurchase.online, true);
+      assert.strictEqual((await api('POST', `/api/ready-funnels/${funnelId}/checkout`, ex)).body.code, 'ALREADY');
+
+      // A renewal (found by the membership, no metadata) moves the date on
+      await db.run(`UPDATE funnel_purchases SET paid_until = '2020-01-01 00:00:00' WHERE id = ?`, [p.id]);
+      w.state.fees.pay_3a_2 = appFee('0.29');
+      await whopHook('payment.succeeded', { id: 'pay_3a_2', status: 'paid', billing_reason: 'subscription_cycle', total: { amount: '29.00', decimals: 2 }, paid_at: new Date().toISOString(), membership_id: 'mem_3a' }, 'msg_3a_2');
+      p = await db.get('SELECT * FROM funnel_purchases WHERE id = ?', [p.id]);
+      assert(toDate(p.paid_until) > new Date(Date.now() + 30 * 86400000), 'Renewed');
+
+      // A renewal without the SmartFlow fee → a warning in the support panel
+      const owner = await tokenFor({ id: 1040009, first_name: 'Владелица', last_name: 'Панели' });
+      require('../server/config').adminUsers = ['1040009'];
+      let warnings = (await api('GET', '/api/admin/overview', owner)).body.system.warnings;
+      assert(!warnings.some(x => x.includes('без комиссии SmartFlow')));
+      w.state.fees.pay_3a_3 = [{ origin: 'whop_processing_fee', amount: { amount: '0.90', decimals: 2 } }];
+      await whopHook('payment.succeeded', { id: 'pay_3a_3', status: 'paid', billing_reason: 'subscription_cycle', total: { amount: '29.00', decimals: 2 }, membership_id: 'mem_3a' }, 'msg_3a_3');
+      warnings = (await api('GET', '/api/admin/overview', owner)).body.system.warnings;
+      assert(warnings.some(x => x.includes('1 продление подписки без комиссии SmartFlow')), warnings.join(' | '));
+
+      // A dispute: the seller is told, access stays
+      await whopHook('dispute.created', { id: 'dsp_1', status: 'needs_response', payment: { id: 'pay_3a_3' } }, 'msg_3a_d1');
+      assert.strictEqual((await db.get('SELECT status FROM payment_orders WHERE id = ?', [orderId])).status, 'disputed');
+      assert.strictEqual((await db.get('SELECT status FROM funnel_purchases WHERE id = ?', [p.id])).status, 'active', 'Access stays while the seller tries to agree');
+      assert(await eventually(() => db.get(`SELECT id FROM notifications WHERE user_id = ? AND text LIKE '%открыл спор%'`, [mkId])));
+      // The dispute is lost: the money went back → access closes by itself
+      await whopHook('dispute.updated', { id: 'dsp_1', status: 'lost', payment: { id: 'pay_3a_3' } }, 'msg_3a_d2');
+      const ended = await db.get('SELECT * FROM funnel_purchases WHERE id = ?', [p.id]);
+      assert.strictEqual(ended.status, 'ended');
+      assert(ended.reason.includes('Спор'));
+      assert.strictEqual((await db.get('SELECT status FROM payment_orders WHERE id = ?', [orderId])).status, 'refunded');
+      assert(await eventually(() => db.get(`SELECT id FROM notifications WHERE user_id = ? AND text LIKE '%вернулись вам%'`, [exId])));
+    } finally {
+      require('../server/config').adminUsers = savedAdmins;
+      w.restore();
+    }
+  });
+
+  await test('105. Возврат: частичный — доступ остаётся, полный — шаблон отключается сам (событие дважды — один раз)', async () => {
+    assert(shop3a, 'test 103 made the funnel');
+    const w = await whopSetup();
+    try {
+      const ex2 = await tokenFor({ id: 1050001, first_name: 'Второй', last_name: 'Эксперт' });
+      const ex2Id = authService.verifySessionToken(ex2).userId;
+      const start = await api('POST', `/api/ready-funnels/${shop3a.funnelId}/checkout`, ex2);
+      assert.strictEqual(start.status, 201);
+      w.state.fees.pay_3a_r = appFee('0.29');
+      await whopHook('payment.succeeded', { id: 'pay_3a_r', status: 'paid', billing_reason: 'subscription_create', total: { amount: '29.00', decimals: 2 }, membership_id: 'mem_3a_r', metadata: { smartflow_order: start.body.orderId } }, 'msg_3a_r1');
+      const p = await db.get('SELECT * FROM funnel_purchases WHERE expert_id = ? AND funnel_id = ?', [ex2Id, shop3a.funnelId]);
+      assert.strictEqual(p.status, 'active');
+
+      w.state.payments.pay_3a_r = { id: 'pay_3a_r', refunded_amount: { amount: '10.00', decimals: 2 } };
+      await whopHook('refund.created', { id: 'rf_1', status: 'pending', payment_id: 'pay_3a_r' }, 'msg_3a_r2');
+      assert.strictEqual((await db.get('SELECT status FROM funnel_purchases WHERE id = ?', [p.id])).status, 'active', 'Not finished yet');
+      await whopHook('refund.updated', { id: 'rf_1', status: 'succeeded', payment_id: 'pay_3a_r' }, 'msg_3a_r3');
+      assert.strictEqual((await db.get('SELECT status FROM funnel_purchases WHERE id = ?', [p.id])).status, 'active', 'A part back — access stays');
+      assert.strictEqual(Number((await db.get('SELECT refunded_minor FROM payment_charges WHERE provider_payment_id = ?', ['pay_3a_r'])).refunded_minor), 1000);
+
+      w.state.payments.pay_3a_r = { id: 'pay_3a_r', refunded_amount: { amount: '29.00', decimals: 2 } };
+      await whopHook('refund.updated', { id: 'rf_2', status: 'succeeded', payment_id: 'pay_3a_r' }, 'msg_3a_r4');
+      await whopHook('refund.updated', { id: 'rf_2', status: 'succeeded', payment_id: 'pay_3a_r' }, 'msg_3a_r5');
+      const ended = await db.get('SELECT * FROM funnel_purchases WHERE id = ?', [p.id]);
+      assert.strictEqual(ended.status, 'ended');
+      assert(ended.reason.includes('Возврат'));
+      assert.strictEqual((await db.get('SELECT status FROM payment_orders WHERE id = ?', [start.body.orderId])).status, 'refunded');
+      assert.deepStrictEqual((await db.all('SELECT DISTINCT status FROM payment_shares WHERE order_id = ?', [start.body.orderId])).map(r => r.status), ['canceled']);
+      await eventually(async () => Number((await db.get(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND text LIKE '%Возврат $29.00%'`, [shop3a.mkId])).n) >= 1);
+      assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND text LIKE '%Возврат $29.00%'`, [shop3a.mkId])).n), 1, 'Told once');
+      // Someone else's order cannot be paid into: the webhook needs our order and Whop's signature
+      assert.strictEqual((await fetch(baseUrl + '/api/payments/webhooks/whop', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
+    } finally {
+      w.restore();
+    }
+  });
+
+  // ---------- Живой лендинг, шаг 1 (docs/LIVE-LANDING.md): гость без входа и перенос при входе ----------
+  const landingService = require('../server/services/landing-service');
+  const landingLogin = async (email, guestToken) => {
+    await db.run('DELETE FROM email_codes WHERE email = ?', [email]);
+    const a = await api('POST', '/api/auth/email/start', null, { email });
+    return (await api('POST', '/api/auth/email/verify', null, { email, code: a.body.devCode, guestToken })).body;
+  };
+  const SI_AUTHOR = { type: 'si' };
+  const CLIENT_AUTHOR = { type: 'client' };
+  const projA = projectA;
+  const projB = (await projectService.getUserProjects(expertB_InternalId)).owned[0];
+
+  await test('106. Лендинг: гость — один на устройство; второй запрос с его пропуском не создаёт нового', async () => {
+    await db.run('DELETE FROM email_codes'); // лимит писем с одного адреса за час: в тестах все письма с одного адреса
+    const first = await api('POST', '/api/landing/guest', null, { lang: 'en' });
+    assert.strictEqual(first.status, 201);
+    assert.strictEqual(first.body.created, true);
+    const guest = await db.get('SELECT * FROM users WHERE id = ?', [first.body.guest.id]);
+    assert.strictEqual(Number(guest.is_guest), 1);
+    assert.strictEqual(guest.lang, 'en');
+    assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM platform_subscriptions WHERE user_id = ?`, [guest.id])).n), 0, 'A guest gets no subscription');
+    const again = await api('POST', '/api/landing/guest', first.body.token, {});
+    assert.strictEqual(again.status, 200);
+    assert.strictEqual(again.body.created, false);
+    assert.strictEqual(again.body.guest.id, guest.id, 'The same guest');
+    assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM users WHERE id = ?`, [guest.id])).n), 1);
+    // A signed-in person needs no guest
+    assert.strictEqual((await api('POST', '/api/landing/guest', tokenClient, {})).status, 409);
+    // Not found in the people search
+    const found = await api('GET', '/api/people/search?q=' + encodeURIComponent('Гость'), tokenClient);
+    assert(!((found.body && (found.body.people || found.body.results)) || []).some(p => p.id === guest.id), 'Guests are not in the search');
+  });
+
+  await test('107. Лендинг: гостевой пропуск не открывает ничего, кроме лендинга и входа', async () => {
+    const g = (await api('POST', '/api/landing/guest', null, {})).body;
+    for (const url of ['/api/chat', '/api/auth/me', '/api/projects', '/api/me/pulse', '/api/buddy/messages']) {
+      const r = await api('GET', url, g.token);
+      assert.strictEqual(r.status, 401, url);
+      assert.strictEqual(r.body.code, 'GUEST_NOT_ALLOWED', url);
+    }
+    assert.strictEqual((await api('POST', `/api/chat/${projA.slug}/messages`, g.token, { text: 'Привет' })).body.code, 'GUEST_NOT_ALLOWED');
+    // Where signing in is optional, a guest pass counts as no sign-in (the page works as for anyone)
+    assert.strictEqual((await api('GET', '/api/templates', g.token)).status, 200);
+  });
+
+  await test('108. Лендинг: гость у двух экспертов → вход по почте → обе переписки в «Чатах» аккаунта', async () => {
+    const g = (await api('POST', '/api/landing/guest', null, {})).body;
+    const leadA = await chatService.leadForUser(projA, g.guest.id);
+    await chatService.saveMessage(leadA, SI_AUTHOR, 'Что для вас сейчас главное?');
+    await chatService.saveMessage(leadA, CLIENT_AUTHOR, 'Перестать срываться по вечерам');
+    await chatService.saveMessage(leadA, SI_AUTHOR, 'Понимаю…');
+    const leadB = await chatService.leadForUser(projB, g.guest.id);
+    await chatService.saveMessage(leadB, CLIENT_AUTHOR, 'Сколько стоит?');
+    await db.run(`INSERT INTO landing_progress (project_id, user_id, max_block, max_index) VALUES (?, ?, 'program', 2)`, [projA.id, g.guest.id]);
+
+    const res = await landingLogin('landing.two@example.com', g.token);
+    assert(res.token, 'Signed in');
+    assert.deepStrictEqual(res.claimed, { clients: 2, messages: 4 });
+    const me = res.user.id;
+    const mine = await db.all('SELECT * FROM clients WHERE external_client_id = ? ORDER BY project_id', [me]);
+    assert.strictEqual(mine.length, 2, 'A chat with each SI-seller');
+    assert(mine.every(c => c.name === 'landing.two'), 'The client now has the account name');
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE external_client_id = ?', [g.guest.id])).n), 0);
+    const msgs = await api('GET', `/api/chat/${projA.slug}/messages`, res.token);
+    assert.deepStrictEqual(msgs.body.messages.map(m => m.text), ['Что для вас сейчас главное?', 'Перестать срываться по вечерам', 'Понимаю…']);
+    assert((await api('GET', '/api/chat', res.token)).body.chats.some(c => c.slug === projA.slug), 'In the «Чаты» list');
+    assert.strictEqual((await db.get('SELECT max_block FROM landing_progress WHERE project_id = ? AND user_id = ?', [projA.id, me])).max_block, 'program');
+    // The guest pass is used up: it is not the same guest any more
+    assert.strictEqual(await landingService.guestFromToken(g.token), null);
+    assert.strictEqual((await db.get('SELECT merged_into FROM users WHERE id = ?', [g.guest.id])).merged_into, me);
+    const next = await api('POST', '/api/landing/guest', g.token, {});
+    assert.strictEqual(next.body.created, true, 'A used guest pass gives a new guest');
+    assert.notStrictEqual(next.body.guest.id, g.guest.id);
+  });
+
+  await test('109. Лендинг: перенос в уже существующую переписку — одна переписка, статус «дальше», лишнего не появилось', async () => {
+    const acc = await landingLogin('landing.merge@example.com');
+    const accLead = await chatService.leadForUser(projA, acc.user.id);
+    await chatService.saveMessage(accLead, CLIENT_AUTHOR, 'Первое от аккаунта');
+    await db.run(`INSERT INTO landing_progress (project_id, user_id, max_block, max_index, views) VALUES (?, ?, 'why', 1, 2)`, [projA.id, acc.user.id]);
+    const g = (await api('POST', '/api/landing/guest', null, {})).body;
+    const gLead = await chatService.leadForUser(projA, g.guest.id);
+    await chatService.saveMessage(gLead, CLIENT_AUTHOR, 'От гостя со страницы');
+    await db.run(`UPDATE clients SET funnel_status = 'objections', qualification_answers = ? WHERE id = ?`, [JSON.stringify({ time: '10' }), gLead.id]);
+    await db.run(`INSERT INTO client_events (id, project_id, client_id, type, actor) VALUES (?, ?, ?, 'client_message', 'client')`, ['ev_land_' + Date.now(), projA.id, gLead.id]).catch(() => {});
+    await db.run(`INSERT INTO landing_progress (project_id, user_id, max_block, max_index, views) VALUES (?, ?, 'pricing', 6, 1)`, [projA.id, g.guest.id]);
+    const before = Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE project_id = ?', [projA.id])).n);
+
+    const res = await landingLogin('landing.merge@example.com', g.token);
+    assert.deepStrictEqual(res.claimed, { clients: 1, messages: 1 });
+    const rows = await db.all('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [projA.id, acc.user.id]);
+    assert.strictEqual(rows.length, 1, 'One chat with this SI-seller');
+    assert.strictEqual(rows[0].id, accLead.id, 'The account keeps its own chat');
+    assert.strictEqual(rows[0].funnel_status, 'objections', 'The further status wins');
+    assert.strictEqual(JSON.parse(rows[0].qualification_answers).time, '10', 'Answers from the page are kept');
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE project_id = ?', [projA.id])).n), before - 1, 'Exactly the guest client is gone');
+    const texts = (await db.all('SELECT text FROM conversations WHERE client_id = ? ORDER BY id', [accLead.id])).map(r => r.text);
+    assert.deepStrictEqual(texts, ['Первое от аккаунта', 'От гостя со страницы'], 'Messages merged in time order');
+    const prog = await db.get('SELECT * FROM landing_progress WHERE project_id = ? AND user_id = ?', [projA.id, acc.user.id]);
+    assert.strictEqual(prog.max_block, 'pricing');
+    assert.strictEqual(Number(prog.views), 3);
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM landing_progress WHERE user_id = ?', [g.guest.id])).n), 0);
+  });
+
+  await test('110. Лендинг: не гостевой или уже перенесённый пропуск — переноса нет, вход работает', async () => {
+    const other = await landingLogin('landing.other@example.com');
+    const otherLead = await chatService.leadForUser(projA, other.user.id);
+    await chatService.saveMessage(otherLead, CLIENT_AUTHOR, 'Чужая переписка');
+    // Someone tries to pass a real person's session as a «guest» pass: nothing moves
+    const res = await landingLogin('landing.thief@example.com', other.token);
+    assert(res.token);
+    assert.strictEqual(res.claimed, null);
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE external_client_id = ?', [other.user.id])).n), 1, 'The other person keeps their chat');
+    // A used guest pass moves nothing a second time
+    const g = (await api('POST', '/api/landing/guest', null, {})).body;
+    await chatService.saveMessage(await chatService.leadForUser(projB, g.guest.id), CLIENT_AUTHOR, 'Вопрос');
+    assert.strictEqual((await landingLogin('landing.once@example.com', g.token)).claimed.clients, 1);
+    const twice = await landingLogin('landing.twice@example.com', g.token);
+    assert.strictEqual(twice.claimed, null);
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE external_client_id = ?', [twice.user.id])).n), 0);
+    // Telegram sign-in takes the guest pass too
+    const g2 = (await api('POST', '/api/landing/guest', null, {})).body;
+    await chatService.saveMessage(await chatService.leadForUser(projA, g2.guest.id), CLIENT_AUTHOR, 'Из Telegram');
+    const tgUser = { id: 300777, first_name: 'Лендинг', username: 'landing_tg' };
+    const tg = await api('POST', '/api/auth/telegram', null, { initData: createTelegramInitData(process.env.TELEGRAM_BOT_TOKEN, tgUser), guestToken: g2.token });
+    assert.strictEqual(tg.status, 200);
+    assert.deepStrictEqual(tg.body.claimed, { clients: 1, messages: 1 });
+  });
+
+  await test('111. Миграция 041: таблицы и поля живого лендинга, RLS на новых таблицах', async () => {
+    const sql = fs.readFileSync(path.join(__dirname, '../server/db/migrations/041_live_landing.sql'), 'utf8');
+    assert(sql.includes('ALTER TABLE landing_pages ENABLE ROW LEVEL SECURITY'));
+    assert(sql.includes('ALTER TABLE landing_progress ENABLE ROW LEVEL SECURITY'));
+    await db.get('SELECT project_id, status, blocks, chips, structure_from, published_at FROM landing_pages LIMIT 1');
+    await db.get('SELECT project_id, user_id, max_block, max_index, views FROM landing_progress LIMIT 1');
+    await db.get('SELECT landing_block, landing_kind, landing_window FROM conversations LIMIT 1');
+    await db.get('SELECT is_guest, merged_into FROM users LIMIT 1');
+    if (TEST_DRIVER === 'postgres') {
+      const rls = await db.all(`SELECT relname, relrowsecurity FROM pg_class WHERE relname IN ('landing_pages', 'landing_progress')`);
+      assert.strictEqual(rls.length, 2);
+      assert(rls.every(r => r.relrowsecurity === true || r.relrowsecurity === 't'), 'RLS is on');
+    }
+  });
+
+  await test('112. Лендинг: «будильник» убирает пустых и давних гостей, людей не трогает', async () => {
+    const now = new Date();
+    const ago = (days) => new Date(now.getTime() - days * 86400 * 1000).toISOString().slice(0, 19).replace('T', ' ');
+    const empty = await landingService.createGuest();
+    const active = await landingService.createGuest();
+    const idle = await landingService.createGuest();
+    const young = await landingService.createGuest();
+    await db.run('UPDATE users SET created_at = ? WHERE id IN (?, ?, ?)', [ago(120), empty.id, active.id, idle.id]);
+    const activeLead = await chatService.leadForUser(projA, active.id);
+    await chatService.saveMessage(activeLead, CLIENT_AUTHOR, 'Недавний вопрос');
+    await db.run('UPDATE clients SET last_activity = ? WHERE id = ?', [ago(10), activeLead.id]);
+    const idleLead = await chatService.leadForUser(projA, idle.id);
+    await chatService.saveMessage(idleLead, CLIENT_AUTHOR, 'Давний вопрос');
+    await db.run('UPDATE clients SET last_activity = ? WHERE id = ?', [ago(100), idleLead.id]);
+    await db.run('UPDATE users SET created_at = ? WHERE id = ?', [ago(400), expertA_InternalId]);
+    await landingService.cleanupGuests(now);
+    const exists = async (id) => Number((await db.get('SELECT COUNT(*) AS n FROM users WHERE id = ?', [id])).n) === 1;
+    assert.strictEqual(await exists(empty.id), false, 'An empty old guest is removed');
+    assert.strictEqual(await exists(idle.id), false, 'A guest idle for 90 days is removed');
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM clients WHERE id = ?', [idleLead.id])).n), 0, 'with their chat');
+    assert.strictEqual(await exists(active.id), true, 'A guest with a recent chat stays');
+    assert.strictEqual(await exists(young.id), true, 'A new guest stays');
+    assert.strictEqual(await exists(expertA_InternalId), true, 'People are never touched');
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM conversations WHERE client_id = ?', [activeLead.id])).n), 1);
+  });
+
+  // ---------- Живой лендинг, шаг 2: страница, вопросы после блоков, окошки «Под вас» ----------
+  const landExpert = await landingLogin('landing.expert@example.com');
+  const makeSeller = async (name) => {
+    const p = await projectService.createProject(landExpert.user.id, { name });
+    await db.run(`UPDATE projects SET status = 'active' WHERE id = ?`, [p.id]);
+    return db.get('SELECT * FROM projects WHERE id = ?', [p.id]);
+  };
+  const landSeller = await makeSeller('Лендинг Анны');
+  await db.run('UPDATE projects SET faq = ? WHERE id = ?', [JSON.stringify([{ q: 'Можно ли вернуть деньги?', a: 'Да, в течение 7 дней после оплаты.' }]), landSeller.id]);
+  const LAND_BLOCKS = [
+    { type: 'hero', fields: { badge: 'Онлайн-программа', title: 'Есть спокойно — без срывов', subtitle: 'Программа питания' },
+      question: { text: 'Что для вас сейчас главное?', options: [
+        { label: 'Перестать срываться', answer: 'Срывы — из-за голодного дня.', go: 'why', remember: { key: 'goal', value: 'evening' } },
+        { label: 'Похудеть без диет', answer: 'Через привычки, без запретов.', go: 'why', remember: { key: 'goal', value: 'nodiet' } }
+      ] } },
+    { type: 'why', fields: { title: 'Почему не работает сила воли', text: 'Питание держится на привычках.', items: [{ title: 'Голодный день', text: 'Пропущенный обед' }] } },
+    { type: 'inside', fields: { title: 'Что внутри', items: [] } },
+    { type: 'program', fields: { title: 'Программа', items: [{ title: 'Разбор дня', text: 'Меню' }, { title: 'Тарелка', text: 'Без запретов' }] },
+      question: { text: 'Сколько времени в день у вас есть?', options: [
+        { label: '10–15 минут', answer: 'Подойдёт «Сама».', go: 'pricing', remember: { key: 'time', value: '10' } },
+        { label: 'Около получаса', answer: 'Подойдёт «С Анной».', go: 'pricing' }
+      ] } },
+    { type: 'reviews', fields: {} },
+    { type: 'pricing', fields: { title: 'Выберите формат', items: [{ name: 'Сама', price: '24 900 ₸', points: ['4 недели'] }, { name: 'С Анной', price: '49 900 ₸', points: [] }] } },
+    { type: 'faq', fields: { title: 'Частые вопросы' } },
+    { type: 'book', fields: { title: 'Бесплатный разбор', text: '15 минут' } }
+  ];
+  await landingService.savePage(landSeller.id, { status: 'published', blocks: LAND_BLOCKS });
+  const newGuest = async () => (await api('POST', '/api/landing/guest', null, {})).body;
+
+  await test('113. Лендинг: страница открывается без входа; черновик и скрытый продавец — 404; старый адрес работает', async () => {
+    const page = await api('GET', `/api/landing/${landSeller.slug}`);
+    assert.strictEqual(page.status, 200);
+    assert.strictEqual(page.body.me, null);
+    assert.deepStrictEqual(page.body.page.blocks.map(b => b.id), ['hero', 'why', 'program', 'pricing', 'faq', 'book']);
+    assert.strictEqual(page.body.page.blocks[0].question.options[0].answer, 'Срывы — из-за голодного дня.', 'Answers come with the page');
+    assert.strictEqual(page.body.page.blocks[0].question.options[0].remember, undefined, 'What is remembered is not shown');
+    assert.strictEqual(page.body.page.blocks[0].question.options[0].goLabel, 'Смотреть: почему так ↓');
+    assert.strictEqual(page.body.page.blocks.find(b => b.id === 'faq').faq[0].q, 'Можно ли вернуть деньги?');
+    assert(page.body.page.chips.includes('Подобрать под меня'));
+    const draft = await makeSeller('Черновик');
+    await landingService.savePage(draft.id, { status: 'draft', blocks: LAND_BLOCKS });
+    const d = await api('GET', `/api/landing/${draft.slug}`);
+    assert.strictEqual(d.status, 404);
+    assert.strictEqual(d.body.code, 'LANDING_NOT_PUBLISHED');
+    await db.run('INSERT INTO project_slug_aliases (slug, project_id) VALUES (?, ?)', ['anna-old-landing', landSeller.id]);
+    assert.strictEqual((await api('GET', '/api/landing/anna-old-landing')).status, 200, 'An old address still opens the page');
+    await db.run('UPDATE projects SET hidden_by_staff = 1 WHERE id = ?', [landSeller.id]);
+    const hidden = await api('GET', `/api/landing/${landSeller.slug}`);
+    await db.run('UPDATE projects SET hidden_by_staff = 0 WHERE id = ?', [landSeller.id]);
+    assert.strictEqual(hidden.status, 404);
+    assert.strictEqual(hidden.body.code, 'NOT_FOUND');
+    assert.strictEqual((await api('GET', '/api/landing/no-such-seller')).status, 404);
+  });
+
+  await test('114. Лендинг: блок «Отзывы» — только с настоящими отзывами; пустые блоки не приходят; блоки 3–12, hero и book всегда', async () => {
+    const normal = landingService.normalizeBlocks([{ type: 'why' }, { type: 'why' }, { type: 'bogus' }]);
+    assert.deepStrictEqual(normal.map(b => b.id), ['hero', 'why', 'why-2', 'book'], 'hero first, book last, repeated type gets its own id');
+    assert.strictEqual(landingService.normalizeBlocks(Array.from({ length: 20 }, () => ({ type: 'program' }))).length, landingService.MAX_BLOCKS);
+    const g = await newGuest();
+    const reviewer = await landingLogin('landing.reviewer@example.com');
+    const lead = await chatService.leadForUser(landSeller, reviewer.user.id);
+    await db.run(`INSERT INTO reviews (id, project_id, client_id, author_user_id, rating, text, hidden_at) VALUES ('rv_land_h', ?, ?, ?, 5, 'Скрытый', CURRENT_TIMESTAMP)`, [landSeller.id, lead.id, reviewer.user.id]);
+    let page = (await api('GET', `/api/landing/${landSeller.slug}`, g.token)).body.page;
+    assert(!page.blocks.some(b => b.type === 'reviews'), 'A hidden review does not count');
+    await db.run(`UPDATE reviews SET hidden_at = NULL, text = 'Помогло!' WHERE id = 'rv_land_h'`);
+    page = (await api('GET', `/api/landing/${landSeller.slug}`, g.token)).body.page;
+    const reviews = page.blocks.find(b => b.type === 'reviews');
+    assert(reviews, 'With a real review the block shows');
+    assert.strictEqual(reviews.reviews[0].text, 'Помогло!');
+    await db.run(`DELETE FROM reviews WHERE id = 'rv_land_h'`);
+  });
+
+  await test('115. Лендинг: ответ на вопрос после блока — 3 сообщения в переписку, вход «landing», запомнено, видно после перезагрузки', async () => {
+    const g = await newGuest();
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/answer`, null, { blockId: 'hero', option: 0 })).status, 401, 'Needs a pass');
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/answer`, g.token, { blockId: 'hero', option: 7 })).body.code, 'NO_OPTION');
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/answer`, g.token, { blockId: 'faq', option: 0 })).body.code, 'NO_QUESTION');
+    const r = await api('POST', `/api/landing/${landSeller.slug}/answer`, g.token, { blockId: 'hero', option: 1 });
+    assert.strictEqual(r.status, 201);
+    assert.deepStrictEqual(r.body, { answer: 'Через привычки, без запретов.', go: 'why', goLabel: 'Смотреть: почему так ↓' });
+    const lead = await db.get('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [landSeller.id, g.guest.id]);
+    assert.strictEqual(lead.entry, 'landing');
+    assert.strictEqual(JSON.parse(lead.qualification_answers).goal, 'nodiet');
+    const msgs = await db.all('SELECT sender, text, landing_kind, landing_block FROM conversations WHERE client_id = ? ORDER BY created_at, id', [lead.id]);
+    assert.deepStrictEqual(msgs.map(m => [m.sender, m.text, m.landing_kind, m.landing_block]), [
+      ['ai', 'Что для вас сейчас главное?', 'question', 'hero'],
+      ['client', 'Похудеть без диет', 'question', 'hero'],
+      ['ai', 'Через привычки, без запретов.', 'question', 'hero']
+    ]);
+    const again = await api('GET', `/api/landing/${landSeller.slug}`, g.token);
+    assert.deepStrictEqual(again.body.me.answers, { hero: 1 });
+    // Answers spend no AI limit
+    assert.strictEqual(await (async () => Number((await db.get(`SELECT COUNT(*) AS n FROM conversations WHERE client_id = ? AND landing_kind = 'window'`, [lead.id])).n))(), 0);
+  });
+
+  await test('116. Лендинг: окошко «Под вас» — без ключа ответ из FAQ или передача эксперту; с ИИ — блок только из страницы', async () => {
+    const g = await newGuest();
+    const faqAsk = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'А можно вернуть деньги?', currentBlockId: 'program' });
+    assert.strictEqual(faqAsk.status, 201);
+    assert.strictEqual(faqAsk.body.window.blockId, 'faq', 'The window stands before the FAQ block');
+    assert.strictEqual(faqAsk.body.window.answer, 'Да, в течение 7 дней после оплаты.');
+    assert.strictEqual(faqAsk.body.window.handoff, false);
+    const unknown = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Вы работаете с вегетарианцами?', currentBlockId: 'program' });
+    assert.strictEqual(unknown.body.window.blockId, 'program', 'Unknown — before the block being read');
+    assert.strictEqual(unknown.body.window.handoff, true);
+    assert.strictEqual(unknown.body.window.answer, landingService.NO_ANSWER_TEXT);
+    const lead = await db.get('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [landSeller.id, g.guest.id]);
+    assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM direct_inquiries WHERE client_id = ? AND status = 'waiting'`, [lead.id])).n), 1, 'The expert gets the question in «Мне написали»');
+    assert(Number((await db.get(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND text LIKE '%вегетарианцами%'`, [landExpert.user.id])).n) >= 1, 'The expert is told (at Buddy; no Telegram for this expert)');
+    // With AI: a block that is not on the page becomes the current one; a product only from the page
+    const realFetch = global.fetch;
+    const originalKey = config.openaiApiKey;
+    let sentPage = null;
+    config.openaiApiKey = 'sk-test-not-real';
+    global.fetch = async (url, options) => {
+      if (String(url).startsWith('https://api.openai.com/')) {
+        const body = JSON.parse(options.body);
+        const system = body.messages[0].content;
+        if (system.includes('Блоки страницы')) {
+          sentPage = system;
+          return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ answer: 'Под ваше время — «Сама».', blockId: 'secret-block', options: ['Да', 'Нет', 'Очень длинный вариант ответа, который не помещается в кнопку'], recommendProduct: 'pricing:0', handoff: false }) } }] }), { status: 200 });
+        }
+        return new Response(JSON.stringify({ choices: [{ message: { content: '{}' } }] }), { status: 200 });
+      }
+      return realFetch(url, options);
+    };
+    try {
+      const ai = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Что мне подойдёт?', currentBlockId: 'why' });
+      assert.strictEqual(ai.status, 201);
+      assert.strictEqual(ai.body.window.blockId, 'why', 'Not on the page → the current block');
+      assert.deepStrictEqual(ai.body.window.recommend, { id: 'pricing:0', name: 'Сама', price: '24 900 ₸' });
+      assert.strictEqual(ai.body.window.options.length, 3);
+      assert(ai.body.window.options.every(o => o.length <= 40));
+      assert(sentPage.includes('[pricing] Цены') && sentPage.includes('24 900 ₸'), 'The AI gets the page blocks');
+      assert(sentPage.includes('handoff'), 'The AI gets the landing rules');
+      // A tap on an option goes into the same window
+      const more = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Да', windowId: ai.body.window.id });
+      assert.strictEqual(more.body.window.id, ai.body.window.id);
+      const win = (await api('GET', `/api/landing/${landSeller.slug}`, g.token)).body.me.windows.find(w => w.id === ai.body.window.id);
+      assert.deepStrictEqual(win.messages.map(m => m.from), ['client', 'ai', 'client', 'ai']);
+    } finally {
+      global.fetch = realFetch;
+      config.openaiApiKey = originalKey;
+    }
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: '   ' })).body.code, 'EMPTY');
+  });
+
+  await test('117. Лендинг: лимит ответов ИИ гостю; ответы на вопросы лимит не тратят; после входа вопрос получает ответ', async () => {
+    const saved = { day: config.landingGuestAiPerDay, ip: config.landingGuestAiPerIp };
+    try {
+      config.landingGuestAiPerDay = 2;
+      config.landingGuestAiPerIp = 1000;
+      const g = await newGuest();
+      for (let i = 0; i < 2; i++) assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Вопрос номер ' + i })).status, 201);
+      const third = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Третий вопрос про вегетарианцев' });
+      assert.strictEqual(third.status, 429);
+      assert.strictEqual(third.body.code, 'GUEST_LIMIT');
+      assert(third.body.window.pending, 'The question is kept');
+      assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/answer`, g.token, { blockId: 'program', option: 0 })).status, 201, 'Answers do not spend the limit');
+      // Signed in: the kept question gets its answer
+      const acc = await landingLogin('landing.limit@example.com', g.token);
+      assert.strictEqual(acc.claimed.clients, 1);
+      const retry = await api('POST', `/api/landing/${landSeller.slug}/ask`, acc.token, { windowId: third.body.window.id, retry: true });
+      assert.strictEqual(retry.status, 201);
+      assert.strictEqual(retry.body.window.question, 'Третий вопрос про вегетарианцев');
+      const lead = await db.get('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [landSeller.id, acc.user.id]);
+      assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM conversations WHERE client_id = ? AND landing_window = ? AND sender = 'client'`, [lead.id, third.body.window.id])).n), 1, 'The question is not saved twice');
+      // The limit by address
+      config.landingGuestAiPerDay = 100;
+      config.landingGuestAiPerIp = 0;
+      const g2 = await newGuest();
+      assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/ask`, g2.token, { text: 'Вопрос' })).body.code, 'GUEST_LIMIT');
+    } finally {
+      config.landingGuestAiPerDay = saved.day;
+      config.landingGuestAiPerIp = saved.ip;
+    }
+  });
+
+  await test('118. Лендинг: «Подобрать под меня» по вопросам эксперта; докуда дошёл — без самого эксперта', async () => {
+    const g = await newGuest();
+    const p1 = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Подобрать под меня', pick: true, currentBlockId: 'hero' });
+    assert.strictEqual(p1.status, 201);
+    assert(p1.body.window.id.startsWith('wp_'));
+    assert.strictEqual(p1.body.window.blockId, 'why', 'Before the block after the start');
+    assert.strictEqual(p1.body.window.answer, 'Что для вас сейчас главное?');
+    assert.deepStrictEqual(p1.body.window.options, ['Перестать срываться', 'Похудеть без диет']);
+    const p2 = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: 'Перестать срываться', windowId: p1.body.window.id });
+    assert.strictEqual(p2.body.window.answer, 'Срывы — из-за голодного дня. Сколько времени в день у вас есть?');
+    assert.deepStrictEqual(p2.body.window.options, ['10–15 минут', 'Около получаса']);
+    const p3 = await api('POST', `/api/landing/${landSeller.slug}/ask`, g.token, { text: '10–15 минут', windowId: p1.body.window.id });
+    assert.strictEqual(p3.body.window.answer, 'Подойдёт «Сама».');
+    assert.strictEqual(p3.body.window.jumpBlockId, 'pricing');
+    // Progress: the furthest block; the expert's own visits are not counted
+    await api('POST', `/api/landing/${landSeller.slug}/view`, g.token, {});
+    await api('POST', `/api/landing/${landSeller.slug}/view`, g.token, { blockIndex: 3 });
+    await api('POST', `/api/landing/${landSeller.slug}/view`, g.token, { blockIndex: 1 });
+    const prog = await db.get('SELECT * FROM landing_progress WHERE project_id = ? AND user_id = ?', [landSeller.id, g.guest.id]);
+    assert.strictEqual(prog.max_block, 'pricing');
+    assert.strictEqual(Number(prog.max_index), 3);
+    await api('POST', `/api/landing/${landSeller.slug}/view`, landExpert.token, { blockIndex: 2 });
+    assert.strictEqual(Number((await db.get('SELECT COUNT(*) AS n FROM landing_progress WHERE project_id = ? AND user_id = ?', [landSeller.id, landExpert.user.id])).n), 0);
+    assert.strictEqual((await api('POST', `/api/landing/${landSeller.slug}/view`, null, {})).status, 200, 'Without a pass: nothing to count');
+  });
+
+  await test('119. Лендинг: эксперт ответил сам — ИИ на странице молчит; сообщения со страницы видны в переписке с пометкой блока', async () => {
+    const acc = await landingLogin('landing.paused@example.com');
+    await api('POST', `/api/landing/${landSeller.slug}/answer`, acc.token, { blockId: 'hero', option: 0 });
+    const lead = await db.get('SELECT * FROM clients WHERE project_id = ? AND external_client_id = ?', [landSeller.id, acc.user.id]);
+    await chatService.setResponsible(lead, { type: 'human', userId: landExpert.user.id });
+    const r = await api('POST', `/api/landing/${landSeller.slug}/ask`, acc.token, { text: 'Когда старт?' });
+    assert.strictEqual(r.status, 201);
+    assert.strictEqual(r.body.window.paused, true);
+    assert.strictEqual(r.body.window.answer, null);
+    const chat = await api('GET', `/api/chat/${landSeller.slug}/messages`, acc.token);
+    const fromPage = chat.body.messages.filter(m => m.landingKind);
+    assert.strictEqual(fromPage[0].landingBlock, 'hero');
+    assert.strictEqual(fromPage.at(-1).text, 'Когда старт?');
+    assert.strictEqual(fromPage.at(-1).landingKind, 'window');
+  });
+
+  await test('120. Telegram выключен: вход закрыт, бот молчит, ссылки на сайт, в приложении и текстах нет Telegram', async () => {
+    const notifyService = require('../server/services/notify-service');
+    const appInfo = require('../server/services/app-info');
+    const saved = config.telegramEnabled;
+    config.telegramEnabled = false;
+    try {
+      // Sign-in through Telegram is closed
+      const tgLogin = await api('POST', '/api/auth/telegram', null, { initData: createTelegramInitData(process.env.TELEGRAM_BOT_TOKEN, { id: 300901, first_name: 'Тест' }) });
+      assert.strictEqual(tgLogin.status, 403);
+      assert.strictEqual(tgLogin.body.code, 'TELEGRAM_DISABLED');
+      // The bot sends nothing; the notification stays at Buddy
+      telegramBot.testOutbox.length = 0;
+      await notifyService.notifyUser(clientUser.id, 'Проверка без Telegram', { buttonText: 'Открыть' });
+      assert.strictEqual(telegramBot.testOutbox.length, 0, 'Nothing goes to Telegram');
+      assert.strictEqual(Number((await db.get(`SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND text = 'Проверка без Telegram'`, [clientUser.id])).n), 1, 'Saved at Buddy');
+      // Links lead to the website, not t.me
+      assert.strictEqual(telegramBot.miniAppLink('S_support'), `${config.webAppUrl}/?startapp=S_support`);
+      const info = await appInfo.forUser(clientUser.id);
+      assert.strictEqual(info.telegram, false);
+      assert(!info.appLink.includes('t.me'));
+      assert.strictEqual((await api('GET', '/api/health')).body.telegram.enabled, false);
+      // «Поделиться контактом» is a Telegram feature: not offered and closed
+      const contact = await api('POST', `/api/chat/${projectA.slug}/contact`, tokenClient, { response: 'x' });
+      assert.strictEqual(contact.status, 403);
+      assert.strictEqual(contact.body.code, 'TELEGRAM_DISABLED');
+      const lead = await chatService.leadForUser(projectA, clientUser.id);
+      const tools = await chatService.chatTools(projectA, lead, [{ sender: 'ai', text: 'Оставьте, пожалуйста, ваш номер телефона' }]);
+      assert.strictEqual(tools.contact, false);
+    } finally {
+      config.telegramEnabled = saved;
+    }
+    // With Telegram on, everything is as before
+    assert(telegramBot.miniAppLink('S_support').startsWith('https://t.me/'));
+    // The app does not load Telegram's script and says nothing about Telegram to people
+    const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    const index = read('index.html');
+    assert(index.includes('window.SF_TELEGRAM_ENABLED = false;'), 'Switched off in the app');
+    assert(!/^\s*<script src="https:\/\/telegram\.org/m.test(index), 'Telegram script is not loaded by default');
+    const screens = ['js/screens/chats.js', 'js/screens/groups.js', 'js/screens/community.js', 'js/screens/office.js', 'js/screens/buddy.js', 'js/screens/funnels.js', 'js/screens/profile.js'];
+    for (const f of screens) {
+      const src = read(f);
+      for (const phrase of ['Откройте приложение в Telegram', 'после входа через Telegram', 'для Telegram в настройках', 'и в Telegram', 'сообщение в Telegram', 'Instagram, Telegram']) {
+        assert(!src.includes(phrase), `${f}: «${phrase}»`);
+      }
+    }
+    // techsmartflow.com and the legal documents
+    for (const f of ['landing/public/index.html', 'landing/public/ru/index.html']) {
+      const html = read(f);
+      assert(!html.includes('t.me/'), `${f}: no t.me links`);
+      assert(!html.includes('Telegram'), `${f}: no Telegram`);
+    }
+    for (const f of ['legal/terms.md', 'legal/dpa.md']) assert(!read(f).includes('Telegram'), f);
+    const privacy = read('legal/privacy.md');
+    assert(privacy.includes('version: v1.2'));
+    assert.strictEqual(privacy.split('\n').filter(l => l.includes('Telegram')).length, 1, 'Only the paragraph that Smartflow no longer uses Telegram');
+    assert(read('legal/terms.md').includes('Prices for checkout through Smartflow are in US dollars'));
+  });
+
+  await test('113. Проверка оплат по шагам: версия API Whop, $ на карточке, отмена подписки, налог и невидимые удержания без ложной тревоги, продукт на режим', async () => {
+    assert(shop3a, 'test 103 made the funnel');
+    const w = await whopSetup();
+    const savedAdmins = require('../server/config').adminUsers;
+    const headers = [];
+    const fetchBefore = global.fetch;
+    global.fetch = async (url, options = {}) => {
+      if (String(url).startsWith('https://sandbox-api.whop.com/') || String(url).startsWith('https://api.whop.com/')) headers.push(options.headers || {});
+      if (String(url).startsWith('https://api.whop.com/')) return fetchBefore(String(url).replace('https://api.whop.com/', 'https://sandbox-api.whop.com/'), options);
+      if (/\/memberships\/[^/]+\/cancel$/.test(String(url))) {
+        w.calls.push({ method: options.method, path: String(url).replace(/^.*\/api\/v1/, ''), body: JSON.parse(options.body) });
+        return new Response(JSON.stringify({ id: 'mem', status: 'active' }), { status: 200 });
+      }
+      return fetchBefore(url, options);
+    };
+    try {
+      const ex3 = await tokenFor({ id: 1060001, first_name: 'Третий', last_name: 'Эксперт' });
+      const ex3Id = authService.verifySessionToken(ex3).userId;
+      // The card in the catalogue shows the real price in dollars, whatever the author typed
+      await db.run(`UPDATE ready_funnels SET price_label = '15 000 ₸' WHERE id = ?`, [shop3a.funnelId]);
+      const page = (await api('GET', `/api/ready-funnels/${shop3a.funnelId}`, ex3)).body.funnel;
+      assert.strictEqual(page.priceLabel, '$29 / мес');
+
+      const start = await api('POST', `/api/ready-funnels/${shop3a.funnelId}/checkout`, ex3);
+      assert.strictEqual(start.status, 201);
+      assert(headers.length && headers.every(h => h['Api-Version-Date'] === '2026-11-13-1'), 'Every request to Whop names the API version');
+
+      // Whop added a tax on top ($31.90): the fee is still checked against the price → no false alarm
+      w.state.fees.pay_6_1 = appFee('0.29');
+      await whopHook('payment.succeeded', { id: 'pay_6_1', status: 'paid', billing_reason: 'subscription_create', total: { amount: '31.90', decimals: 2 }, membership_id: 'mem_6', metadata: { smartflow_order: start.body.orderId } }, 'msg_6_1');
+      w.state.fees.pay_6_2 = appFee('0.29');
+      await whopHook('payment.succeeded', { id: 'pay_6_2', status: 'paid', billing_reason: 'subscription_cycle', total: { amount: '31.90', decimals: 2 }, membership_id: 'mem_6' }, 'msg_6_2');
+      // The fees cannot be seen at all (an empty list): unknown, not «no fee»
+      await whopHook('payment.succeeded', { id: 'pay_6_3', status: 'paid', billing_reason: 'subscription_cycle', total: { amount: '29.00', decimals: 2 }, membership_id: 'mem_6' }, 'msg_6_3');
+      const unknown = await db.get(`SELECT application_fee_minor FROM payment_charges WHERE provider_payment_id = 'pay_6_3'`);
+      assert.strictEqual(unknown.application_fee_minor, null);
+      const owner = await tokenFor({ id: 1060009, first_name: 'Владелица', last_name: 'Аудит' });
+      require('../server/config').adminUsers = ['1060009'];
+      const noFee = await require('../server/services/payments/events').renewalsWithoutFee();
+      assert.strictEqual(noFee, 1, 'Only the one from test 104 (fee really missing); tax and unknown fees are not alarms');
+
+      // The expert cancels the subscription: no more renewals, the template works to the end of the month
+      const p = (await api('GET', `/api/ready-funnels/${shop3a.funnelId}`, ex3)).body.funnel.myPurchase;
+      assert.strictEqual(p.subscriptionCanceled, false);
+      const other = await tokenFor({ id: 1060002, first_name: 'Чужой', last_name: 'Человек' });
+      assert.strictEqual((await api('POST', `/api/ready-funnels/purchases/${p.id}/cancel-subscription`, other)).status, 404, 'Not someone else’s');
+      const res = await api('POST', `/api/ready-funnels/purchases/${p.id}/cancel-subscription`, ex3);
+      assert.strictEqual(res.status, 200, JSON.stringify(res.body));
+      const cancel = w.calls.find(c => c.path === '/memberships/mem_6/cancel');
+      assert.strictEqual(cancel.body.cancel_at_period_end, true, 'Access stays to the end of the paid month');
+      const after = (await api('GET', `/api/ready-funnels/${shop3a.funnelId}`, ex3)).body.funnel.myPurchase;
+      assert.strictEqual(after.subscriptionCanceled, true);
+      assert.strictEqual(after.status, 'active');
+      assert.strictEqual((await db.get('SELECT status FROM funnel_purchases WHERE id = ?', [p.id])).status, 'active');
+
+      // Real Whop instead of the sandbox: the sandbox product is not reused — a new one is made
+      w.config.payments.whop = { ...w.config.payments.whop, env: 'production', apiBase: 'https://api.whop.com/api/v1' };
+      await db.run(`INSERT INTO payment_accounts (id, user_id, provider, provider_env, provider_account_id, status) VALUES ('pac_3a_mk_prod', ?, 'whop', 'production', 'biz_mk_real', 'ready')`, [shop3a.mkId]);
+      const before = w.state.products;
+      const ex4 = await tokenFor({ id: 1060003, first_name: 'Четвёртый', last_name: 'Эксперт' });
+      assert.strictEqual((await api('POST', `/api/ready-funnels/${shop3a.funnelId}/checkout`, ex4)).status, 201);
+      assert.strictEqual(w.state.products, before + 1);
+      assert.strictEqual((await db.get('SELECT whop_product_id FROM ready_funnels WHERE id = ?', [shop3a.funnelId])).whop_product_id, `production:biz_mk_real:prod_${before + 1}`);
+      void ex3Id;
+    } finally {
+      require('../server/config').adminUsers = savedAdmins;
+      global.fetch = fetchBefore;
+      w.restore();
+    }
+  });
+
+  await test('114. Часовой пояс: приложение сообщает его с каждым запросом, летнее время учитывается, неизвестен — Нью-Йорк', async () => {
+    const tz = require('../server/services/tz-service');
+    const config = require('../server/config');
+    const broadcastService = require('../server/services/broadcast-service');
+    // Summer and winter time are counted by the zone name
+    assert.strictEqual(tz.offsetAt('America/New_York', new Date('2026-01-15T12:00:00Z')), -300);
+    assert.strictEqual(tz.offsetAt('America/New_York', new Date('2026-07-01T12:00:00Z')), -240);
+    assert.strictEqual(tz.offsetAt('Asia/Tashkent', new Date('2026-07-01T12:00:00Z')), 300);
+    assert.strictEqual(tz.offsetAt('Mars/Base'), null);
+    assert.strictEqual(tz.validName('Europe/Moscow; DROP TABLE users'), false);
+
+    const token = await tokenFor({ id: 1140001, first_name: 'Клиент', last_name: 'Пояс' });
+    const userId = authService.verifySessionToken(token).userId;
+    const call = (headers) => fetch(baseUrl + '/api/me/pulse', { headers: { Authorization: `Bearer ${token}`, ...headers } });
+    // Any screen — the device's zone is remembered (before, only Buddy and booking a meeting did it)
+    assert.strictEqual((await call({ 'X-Time-Zone': 'America/Chicago', 'X-Tz-Offset': '-300' })).status, 200);
+    await new Promise(r => setTimeout(r, 50));
+    let row = await db.get('SELECT tz_name, tz_offset_minutes FROM users WHERE id = ?', [userId]);
+    assert.strictEqual(row.tz_name, 'America/Chicago');
+    assert.strictEqual(Number(row.tz_offset_minutes), tz.offsetAt('America/Chicago'));
+    // A broken name is ignored; the zone stays
+    await call({ 'X-Time-Zone': 'not a zone', 'X-Tz-Offset': '9999' });
+    await new Promise(r => setTimeout(r, 50));
+    row = await db.get('SELECT tz_name FROM users WHERE id = ?', [userId]);
+    assert.strictEqual(row.tz_name, 'America/Chicago');
+    // The browser may send the headers (CORS)
+    const pre = await fetch(baseUrl + '/api/me/pulse', { method: 'OPTIONS', headers: { Origin: 'https://app.techsmartflow.com', 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': 'authorization,x-time-zone,x-tz-offset' } });
+    assert(/x-time-zone/i.test(pre.headers.get('access-control-allow-headers') || ''), 'Allowed from the app');
+
+    // Broadcasts and «Клиент замолчал»: the client's own hour, with summer time
+    await db.run(`UPDATE users SET tz_name = 'America/New_York' WHERE id = ?`, [userId]);
+    tz.forget(userId);
+    assert.strictEqual(await broadcastService.localHour({ external_client_id: userId }, new Date('2026-07-01T13:00:00Z')), 9, 'Summer: UTC−4');
+    assert.strictEqual(await broadcastService.localHour({ external_client_id: userId }, new Date('2026-01-15T13:00:00Z')), 8, 'Winter: UTC−5');
+    // Unknown zone — New York (the main market), unless DEFAULT_TZ_OFFSET_MINUTES is set
+    const saved = config.defaultTzOffset;
+    try {
+      config.defaultTzOffset = null;
+      assert.strictEqual(await broadcastService.localHour({ external_client_id: 'tg_someone' }, new Date('2026-07-01T13:00:00Z')), 9);
+      config.defaultTzOffset = 180;
+      assert.strictEqual(await broadcastService.localHour({ external_client_id: 'tg_someone' }, new Date('2026-07-01T13:00:00Z')), 16);
+    } finally {
+      config.defaultTzOffset = saved;
+    }
+  });
+
+  // ---------------- Живой лендинг, шаг 3: экран клиента (js/screens/landing.js) ----------------
+  // Разметка собирается чистыми функциями — проверяем без браузера; в браузере — npm run test:landing (критерии 17–25)
+  await test('121. Лендинг для клиента: адрес /l/<slug>, окошко перед блоком, трек, шторка, всё по-английски; ссылка L_ и вход несут гостя', async () => {
+    const vm = require('vm');
+    const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
+    const box = { SF: {}, document: { documentElement: {} }, location: { search: '', pathname: '/' }, history: { replaceState() {} },
+      localStorage: { getItem: () => null, setItem() {}, removeItem() {} }, confirm() {}, prompt() {}, alert() {}, URLSearchParams };
+    box.window = box;
+    vm.createContext(box);
+    vm.runInContext(read('js/i18n.js'), box);
+    vm.runInContext(read('js/screens/landing.js'), box);
+    const L = box.SF.landing;
+    // Адрес: /l/<slug> и ?startapp=L_<slug>; чужое — не лендинг
+    assert.strictEqual(L.slugFromLocation({ pathname: '/l/Anna-Food', search: '' }), 'anna-food');
+    assert.strictEqual(L.slugFromLocation({ pathname: '/', search: '?startapp=L_anna-food' }), 'anna-food');
+    assert.strictEqual(L.slugFromLocation({ pathname: '/l/../etc', search: '' }), null);
+    assert.strictEqual(L.slugFromLocation({ pathname: '/', search: '?startapp=anna-food' }), null);
+    assert.strictEqual(L.slugFromLocation({ pathname: '/l/a/b', search: '' }), null);
+
+    const q = { text: 'Сколько времени?', options: [{ label: '10 минут', answer: 'Подойдёт «Сама».', go: 'pricing', goLabel: 'Смотреть: цены ↓' }, { label: 'Полчаса', answer: 'Лучше с Анной.', go: null, goLabel: '' }] };
+    const st = L.newState('anna-food');
+    st.status = 'ok';
+    st.page = {
+      slug: 'anna-food', chips: ['Подобрать под меня', 'Сколько стоит?'],
+      expert: { name: 'Анна Ким', roleTitle: 'ИИ-помощница Анны' }, cta: { kind: 'book', label: 'Записаться на разбор' },
+      blocks: [
+        { id: 'hero', type: 'hero', name: 'Начало', fields: { title: 'Есть спокойно <b>' }, question: q },
+        { id: 'pricing', type: 'pricing', name: 'Цены', fields: { title: 'Формат' }, products: [{ id: 'pricing:0', name: 'Сама', price: '$49', points: [] }], question: null },
+        { id: 'book', type: 'book', name: 'Запись', fields: { title: 'Разбор' }, question: q }
+      ]
+    };
+    // Окошки с сервера: вопрос клиента, его выбор кнопкой и последний ответ; без ответа — ждёт входа
+    st.windows = L.windowsFromMe({ windows: [
+      { id: 'w_1', blockId: 'pricing', messages: [{ from: 'client', text: 'Сколько стоит?' }, { from: 'ai', text: 'Есть два формата.' }, { from: 'client', text: 'Сама' }, { from: 'ai', text: '$49 за 4 недели.' }] },
+      { id: 'w_2', blockId: 'hero', messages: [{ from: 'client', text: 'А скидки?' }] }
+    ] });
+    assert.deepStrictEqual(st.windows.map(w => [w.id, w.question, w.picked.join(), w.answer, w.unanswered]),
+      [['w_1', 'Сколько стоит?', 'Сама', '$49 за 4 недели.', false], ['w_2', 'А скидки?', '', '', true]]);
+    st.answers.hero = 0;
+    const html = L.html.feed(st);
+    const order = [...html.matchAll(/data-(win|block|q)="([^"]+)"/g)].map(m => `${m[1]}:${m[2]}`);
+    assert.deepStrictEqual(order, ['win:w_2', 'block:hero', 'q:hero', 'win:w_1', 'block:pricing', 'block:book'],
+      'Окошко — перед своим блоком, следующий блок за ним; у «Запись» вопроса нет, блок без вопроса — без карточки');
+    assert(html.includes('Есть спокойно &lt;b&gt;') && !html.includes('<b>Есть'), 'Текст эксперта экранирован');
+    assert(/lp-opt on[^>]*aria-pressed="true"/.test(html), 'Выбранный вариант подсвечен');
+    assert(html.includes('Подойдёт «Сама».') && html.includes('Смотреть: цены ↓'), 'Ответ эксперта и кнопка действия — сразу, без сервера');
+    assert(html.includes('ИИ-помощница Анны</span> · вопрос вам'), 'Клиент видит, что вопрос задаёт ИИ');
+    // Трек: номер, название, точки над частями с окошками, «✦ Под вас · K»
+    st.current = 1;
+    const track = L.html.track(st);
+    assert(track.includes('2 из 3') && track.includes('>Цены<'));
+    assert.strictEqual((track.match(/lp-track-dot/g) || []).length, 2);
+    assert(track.includes('Под вас · 2'));
+    assert(/lp-track-part done/.test(track) && /lp-track-part now/.test(track));
+    // Шторка входа: число действий на странице; без них — другой текст; кнопки Telegram нет
+    st.sheet = { from: 'header' };
+    const sheet = L.html.sheet(st);
+    assert(sheet.includes('Все ваши вопросы и ответы со страницы (4) перейдут в раздел «Чаты». Там же придёт ответ Анна Ким.'), sheet);
+    assert(!/Telegram/.test(sheet));
+    const empty = L.newState('x');
+    empty.page = st.page;
+    empty.sheet = { from: 'header' };
+    assert(L.html.sheet(empty).includes('Переписка с помощницей и ответы Анна Ким будут в разделе «Чаты».'));
+    // «Вы остановились»: стрелка в сторону места, число мест
+    st.places = [{ top: 100, name: 'Начало' }, { top: 900, name: 'Цены' }];
+    assert(L.html.back(st, 2000).includes('«Цены»') && L.html.back(st, 2000).includes('↑') && L.html.back(st, 2000).includes('lp-back-count">2'));
+    assert(L.html.back(st, 10).includes('↓'));
+    // Заданные подсказки исчезают
+    st.used.add('Сколько стоит?');
+    assert(!L.html.chips(st).includes('Сколько стоит?') && L.html.chips(st).includes('Подобрать под меня'));
+
+    // Все строки экрана — в словаре: по-английски не остаётся русских слов (кроме текстов эксперта и имён)
+    box.SF.setLang('en');
+    const src = read('js/screens/landing.js').split('\n').filter(l => !/^\s*\/\//.test(l)).join('\n');
+    const phrases = new Set();
+    for (const m of src.matchAll(/>([^<>`${}\n]*[А-Яа-яЁё][^<>`${}\n]*)</g)) phrases.add(m[1].trim());
+    for (const m of src.matchAll(/(?:placeholder|aria-label|text|title)(?:="|: ')([^"'$]*[А-Яа-яЁё][^"'$]*)["']/g)) phrases.add(m[1].trim());
+    const left = [...phrases].filter(t => t && box.SF.t(t) === t);
+    assert.deepStrictEqual(left, [], 'Нет перевода');
+    for (const t of ['Начало', 'Почему так', 'Программа', 'Что внутри', 'Отзывы', 'Цены', 'Вопросы', 'Запись', 'Сколько стоит?', 'Как это проходит?', 'Есть отзывы?', 'А если я брошу?',
+      'Подобрать под меня', 'Записаться ↓', 'Написать вопрос', landingService.NO_ANSWER_TEXT, 'Цена по запросу', 'Перенесено со страницы', 'Вернуться на страницу']) {
+      assert.notStrictEqual(box.SF.t(t), t, `Нет перевода: ${t}`);
+    }
+    assert.strictEqual(box.SF.t('3 из 9'), '3 of 9');
+    assert.strictEqual(box.SF.t('Смотреть: цены ↓'), 'See: prices ↓');
+    assert.strictEqual(box.SF.t('О Анна'), 'About Анна');
+
+    // Подключение: страница отдельная (без меню), адрес /l/ берёт файлы от корня, L_ в ссылках, вход несёт пропуск гостя
+    const index = read('index.html');
+    assert(/<script src="js\/screens\/landing\.js"><\/script>/.test(index));
+    assert(index.indexOf("document.write('<base href=\"/\">')") > 0 && index.indexOf('<base') < index.indexOf('manifest.webmanifest'), 'base — до первого файла');
+    const appJs = read('js/app.js');
+    assert(/param\.startsWith\('L_'\)/.test(appJs) && /SF\.landing && SF\.landing\.active\) return;/.test(appJs));
+    const client = read('js/api-client.js');
+    assert.strictEqual((client.match(/guestToken: guestTokenNow\(\)/g) || []).length, 3, 'Все три входа переносят гостя');
+    assert(/localStorage\.removeItem\(GUEST_KEY\)/.test(client), 'После входа пропуск гостя убран');
+    assert(/onSessionExpiredCallback && !ownToken/.test(client), '401 гостя не выкидывает из приложения');
+    // Сервер отдаёт приложение по адресу лендинга (на Cloudflare — так же, single-page-application)
+    const res = await fetch(`${baseUrl}/l/${landSeller.slug}`);
+    assert.strictEqual(res.status, 200);
+    assert(/<div id="app-root"/.test(await res.text()));
+  });
+
+  // ---------------- Живой лендинг, шаг 4: редактор в Офисе (критерии 12–14) ----------------
+  const savedFeatures = config.features;
+  config.features = ['live-landing:all'];
+  const editSeller = await makeSeller('Редактор лендинга');
+  const ownerTok = landExpert.token;
+  const editUrl = (id, tail = '') => `/api/projects/${id}/landing${tail}`;
+
+  await test('122. Редактор лендинга: владелец правит, помощник только смотрит, чужой — 403; длины и 12 блоков проверяются; без флага — закрыто', async () => {
+    // Без флага live-landing — закрыто
+    config.features = [];
+    const off = await api('GET', editUrl(editSeller.id), ownerTok);
+    assert.strictEqual(off.status, 403);
+    assert.strictEqual(off.body.code, 'FEATURE_OFF');
+    config.features = ['live-landing:all'];
+    // Пустой лендинг
+    let r = await api('GET', editUrl(editSeller.id), ownerTok);
+    assert.strictEqual(r.status, 200);
+    assert.strictEqual(r.body.page, null);
+    assert.strictEqual(r.body.canEdit, true);
+    assert(r.body.link.endsWith(`/l/${editSeller.slug}`));
+    // Сохранить
+    const blocks = [
+      { type: 'hero', fields: { title: 'Есть спокойно' } },
+      { type: 'why', fields: { title: 'Почему', text: 'Привычки' } },
+      { type: 'why', fields: { title: 'Ещё почему', text: 'Сон' } },
+      { type: 'book', fields: { title: 'Запись' } }
+    ];
+    r = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks, chips: ['Сколько стоит?'] });
+    assert.strictEqual(r.status, 200, JSON.stringify(r.body));
+    assert.deepStrictEqual(r.body.page.blocks.map(b => b.id), ['hero', 'why', 'why-2', 'book']);
+    assert.deepStrictEqual(r.body.page.chips, ['Сколько стоит?']);
+    assert.strictEqual(r.body.page.status, 'draft');
+    // id блока постоянный: переставили — «why-2» остался «why-2» (окошки клиентов не теряются)
+    const swapped = r.body.page.blocks.map(b => ({ id: b.id, type: b.type, fields: b.fields }));
+    [swapped[1], swapped[2]] = [swapped[2], swapped[1]];
+    r = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: swapped });
+    assert.deepStrictEqual(r.body.page.blocks.map(b => b.id), ['hero', 'why-2', 'why', 'book']);
+    assert.strictEqual(r.body.page.blocks[1].fields.title, 'Ещё почему');
+    // Длины и число блоков
+    const long = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: [{ type: 'hero', fields: { title: 'Я'.repeat(71) } }] });
+    assert.strictEqual(long.status, 400);
+    assert.strictEqual(long.body.code, 'TOO_LONG');
+    assert(/Начало.*заголовок.*70/.test(long.body.message), long.body.message);
+    const longAnswer = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: [{ type: 'hero', fields: { title: 'Ок' }, question: { text: 'Что?', options: [{ label: 'Да', answer: 'Я'.repeat(301) }] } }] });
+    assert.strictEqual(longAnswer.body.code, 'TOO_LONG');
+    const many = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: Array.from({ length: 13 }, () => ({ type: 'why' })) });
+    assert.strictEqual(many.status, 400);
+    assert.strictEqual(many.body.code, 'TOO_MANY_BLOCKS');
+    // Чужой — 403
+    const stranger = await landingLogin('landing.stranger@example.com');
+    assert.strictEqual((await api('GET', editUrl(editSeller.id), stranger.token)).status, 403);
+    assert.strictEqual((await api('PUT', editUrl(editSeller.id), stranger.token, { blocks })).status, 403);
+    // Помощник: видит, но не правит, не публикует и не видит цифры
+    const helper = await landingLogin('landing.helper@example.com');
+    const code = (await db.get('SELECT support_code FROM users WHERE id = ?', [helper.user.id])).support_code;
+    await require('../server/services/business-service').addAssistant(landExpert.user.id, code, editSeller.business_id);
+    const seen = await api('GET', editUrl(editSeller.id), helper.token);
+    assert.strictEqual(seen.status, 200);
+    assert.strictEqual(seen.body.canEdit, false);
+    assert.strictEqual(seen.body.role, 'assistant');
+    for (const [method, tail, body] of [['PUT', '', { blocks }], ['POST', '/publish', {}], ['POST', '/draft', {}], ['GET', '/stats?days=7', null]]) {
+      const res = await api(method, editUrl(editSeller.id, tail), helper.token, body || undefined);
+      assert.strictEqual(res.status, 403, `${method} ${tail}`);
+    }
+    // Публикация: без заголовка «Начало» нельзя; с ним — страница открывается клиентам
+    await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: [{ type: 'hero', fields: { title: '' } }, { type: 'book' }] });
+    const noHero = await api('POST', editUrl(editSeller.id, '/publish'), ownerTok);
+    assert.strictEqual(noHero.body.code, 'HERO_EMPTY');
+    assert.strictEqual((await api('GET', `/api/landing/${editSeller.slug}`)).body.code, 'LANDING_NOT_PUBLISHED');
+    await api('PUT', editUrl(editSeller.id), ownerTok, { blocks });
+    const pub = await api('POST', editUrl(editSeller.id, '/publish'), ownerTok);
+    assert.strictEqual(pub.body.page.status, 'published');
+    assert.strictEqual((await api('GET', `/api/landing/${editSeller.slug}`)).status, 200);
+    // Чего не хватает — красная точка: блок «Почему» без текста
+    const miss = await api('PUT', editUrl(editSeller.id), ownerTok, { blocks: [...blocks.slice(0, 1), { type: 'why', fields: { title: 'Почему' } }, blocks[3]] });
+    assert.deepStrictEqual(miss.body.page.blocks.find(b => b.type === 'why').missing, ['Текст']);
+    const unpub = await api('POST', editUrl(editSeller.id, '/unpublish'), ownerTok);
+    assert.strictEqual(unpub.body.page.status, 'draft');
+  });
+
+  await test('123. Черновик лендинга без ключа OpenAI: из карточки, профиля, «Вопросов и ответов» и продуктов — без выдуманных отзывов и цен; повторно не перезаписывает', async () => {
+    const seller = await makeSeller('Черновик из карточки');
+    await db.run(`UPDATE projects SET offer = 'Питание без срывов за 4 недели', description = 'Разберём ваш день', price_label = '$49', faq = ? WHERE id = ?`,
+      [JSON.stringify([{ q: 'Можно вернуть деньги?', a: 'Да, 7 дней.' }]), seller.id]);
+    const r = await api('POST', editUrl(seller.id, '/draft'), ownerTok);
+    assert.strictEqual(r.status, 201, JSON.stringify(r.body));
+    const page = r.body.page;
+    assert.strictEqual(page.status, 'draft', 'Черновик не публикуется');
+    assert.deepStrictEqual(page.blocks.map(b => b.type), ['hero', 'why', 'program', 'inside', 'about', 'reviews', 'pricing', 'faq', 'book']);
+    const by = (t) => page.blocks.find(b => b.type === t);
+    assert.strictEqual(by('hero').fields.title, 'Питание без срывов за 4 недели');
+    assert.strictEqual(by('hero').fields.subtitle, 'Разберём ваш день');
+    assert.deepStrictEqual(by('pricing').fields.items, [{ name: 'Черновик из карточки', price: '$49', points: [] }], 'Цена — только введённая экспертом');
+    assert(by('reviews').missing.length, 'Отзывов нет — блок помечен, ничего не выдумано');
+    assert.strictEqual(JSON.stringify(by('reviews').fields), JSON.stringify({ title: '' }));
+    assert.deepStrictEqual(by('why').missing, ['Заголовок', 'Текст'], 'Чего нет в карточке — пустое поле с точкой');
+    assert.deepStrictEqual(by('faq').missing, [], 'FAQ из карточки');
+    assert(by('faq').question.options.length >= 2);
+    assert.strictEqual(by('pricing').question.options[0].label, 'Черновик из карточки');
+    const again = await api('POST', editUrl(seller.id, '/draft'), ownerTok);
+    assert.strictEqual(again.status, 409);
+    assert.strictEqual(again.body.code, 'PAGE_EXISTS');
+
+    // С ИИ: тексты блоков от ИИ, но цены, отзывы и регалия под фото — только введённые экспертом
+    const aiSeller = await makeSeller('Черновик с ИИ');
+    await db.run(`UPDATE projects SET offer = 'Оффер эксперта', price_label = '$99' WHERE id = ?`, [aiSeller.id]);
+    const originalKey = config.openaiApiKey;
+    const realFetch = global.fetch;
+    config.openaiApiKey = 'sk-test-not-real';
+    global.fetch = async (url, options) => {
+      if (!String(url).includes('openai.com')) return realFetch(url, options);
+      const blocks = [
+        { type: 'hero', fields: { badge: 'Новинка', title: 'Заголовок от ИИ', subtitle: 'Подзаголовок', credential: 'Выдуманная регалия' }, question: { text: 'Что главное?', options: [{ label: 'А', answer: 'Ответ А', go: 'why' }, { label: 'Б', answer: 'Ответ Б', go: 'book' }] } },
+        { type: 'why', fields: { title: 'Почему', text: 'Потому что', items: [{ title: 'Раз', text: 'два' }] } },
+        { type: 'pricing', fields: { title: 'Цены', items: [{ name: 'Выдумка', price: '$1', points: [] }] } },
+        { type: 'reviews', fields: { title: 'Отзывы' }, reviews: [{ text: 'Выдуманный отзыв' }] }
+      ];
+      return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify({ blocks }) } }] }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    };
+    try {
+      const ai = await api('POST', editUrl(aiSeller.id, '/draft'), ownerTok);
+      assert.strictEqual(ai.status, 201, JSON.stringify(ai.body));
+      const get = (t) => ai.body.page.blocks.find(x => x.type === t);
+      assert.strictEqual(get('hero').fields.title, 'Заголовок от ИИ');
+      assert.strictEqual(get('hero').fields.credential, '', 'Регалию ИИ не пишет');
+      assert.strictEqual(get('hero').question.options.length, 2);
+      assert.strictEqual(get('why').fields.text, 'Потому что');
+      assert.deepStrictEqual(get('pricing').fields.items, [{ name: 'Черновик с ИИ', price: '$99', points: [] }], 'Цены — только эксперта');
+      assert(!JSON.stringify(ai.body.page).includes('Выдуманный отзыв') && !JSON.stringify(ai.body.page).includes('Выдумка'));
+    } finally {
+      config.openaiApiKey = originalKey;
+      global.fetch = realFetch;
+    }
+  });
+
+  await test('124. «Посмотреть как клиент» не попадает в цифры; цифры: открыли, ответили, спросили, перешли в чат, «Записаться», где уходят; шаблон — блоки задаёт автор', async () => {
+    const seller = await makeSeller('Цифры лендинга');
+    await db.run(`UPDATE projects SET faq = ? WHERE id = ?`, [JSON.stringify([{ q: 'Можно вернуть деньги?', a: 'Да, 7 дней.' }]), seller.id]);
+    const q = { text: 'Что главное?', options: [{ label: 'Срывы', answer: 'Понятно.' }, { label: 'Вес', answer: 'Ясно.' }] };
+    await api('PUT', editUrl(seller.id), ownerTok, { blocks: [
+      { type: 'hero', fields: { title: 'Есть спокойно' }, question: q },
+      { type: 'why', fields: { title: 'Почему', text: 'Привычки' }, question: q },
+      { type: 'faq', fields: {} },
+      { type: 'book', fields: {} }
+    ] });
+    await api('POST', editUrl(seller.id, '/publish'), ownerTok);
+    // Эксперт смотрит как клиент: открыл, ответил, спросил, нажал «Записаться» — ничего не считается
+    await api('POST', `/api/landing/${seller.slug}/view`, ownerTok, {});
+    await api('POST', `/api/landing/${seller.slug}/answer`, ownerTok, { blockId: 'hero', option: 0 });
+    await api('POST', `/api/landing/${seller.slug}/ask`, ownerTok, { text: 'Можно вернуть деньги?', currentBlockId: 'hero' });
+    await api('POST', `/api/landing/${seller.slug}/view`, ownerTok, { blockIndex: 3 });
+    await api('POST', `/api/landing/${seller.slug}/cta`, ownerTok, {});
+    const self = await db.get('SELECT entry FROM clients WHERE project_id = ? AND external_client_id = ?', [seller.id, landExpert.user.id]);
+    assert.strictEqual(self.entry, 'self', 'Проверочная переписка');
+    const page = await api('GET', `/api/landing/${seller.slug}`, ownerTok);
+    assert.strictEqual(page.body.isTeam, true, 'Страница знает, что это проверка');
+    let st = await api('GET', editUrl(seller.id, '/stats?days=7'), ownerTok);
+    assert.strictEqual(st.status, 200);
+    assert.deepStrictEqual([st.body.opened, st.body.answered, st.body.asked, st.body.toChat, st.body.ctaClicks], [0, 0, 0, 0, 0]);
+    assert(st.body.reach.every(x => x.people === 0));
+    // Настоящие люди: читатель без пропуска, гость (ответил, спросил, дошёл до 2-го блока), вошедший, написавший в чат
+    await api('POST', `/api/landing/${seller.slug}/view`, null, {});
+    const g = await newGuest();
+    await api('POST', `/api/landing/${seller.slug}/view`, g.token, {});
+    await api('POST', `/api/landing/${seller.slug}/answer`, g.token, { blockId: 'hero', option: 1 });
+    await api('POST', `/api/landing/${seller.slug}/ask`, g.token, { text: 'Можно вернуть деньги?', currentBlockId: 'why' });
+    await api('POST', `/api/landing/${seller.slug}/view`, g.token, { blockIndex: 1 });
+    const buyer = await landingLogin('landing.stats@example.com', g.token);
+    await api('POST', `/api/chat/${seller.slug}/messages`, buyer.token, { text: 'Хочу записаться' });
+    await api('POST', `/api/landing/${seller.slug}/cta`, null, {});
+    st = await api('GET', editUrl(seller.id, '/stats?days=30'), ownerTok);
+    assert.strictEqual(st.body.opened, 2, 'Открытия — и без пропуска');
+    assert.strictEqual(st.body.answered, 1);
+    assert.strictEqual(st.body.asked, 1);
+    assert.strictEqual(st.body.toChat, 1, 'Вошёл и написал в чат');
+    assert.strictEqual(st.body.ctaClicks, 1);
+    assert.deepStrictEqual(st.body.reach.map(x => [x.id, x.people]), [['hero', 1], ['why', 1], ['faq', 0], ['book', 0]]);
+    // В «Клиентах» — пометка «с лендинга» и последний блок
+    const clients = await api('GET', `/api/projects/${seller.id}/clients`, ownerTok);
+    const lead = clients.body.find(c => c.external_client_id === buyer.user.id);
+    assert.strictEqual(lead.entry, 'landing');
+    assert.strictEqual(lead.landing_stop, 'Почему так');
+
+    // Шаблон: лендинг продавца шаблона копируется при запуске; эксперт заполняет, но набор блоков не меняет
+    await db.run(`INSERT INTO landing_pages (project_id, status, blocks, chips) VALUES ('tmp-none', 'draft', '[]', '[]')`).catch(() => {});
+    const target = await makeSeller('Купленный шаблон');
+    const copied = await require('../server/services/landing-editor').copyFromTemplate(seller.id, target.id, 'rf_test');
+    assert.strictEqual(copied, true);
+    let t = await api('GET', editUrl(target.id), ownerTok);
+    assert.strictEqual(t.body.page.locked, true);
+    assert.strictEqual(t.body.page.status, 'draft');
+    const filled = t.body.page.blocks.map(b => ({ id: b.id, type: b.type, on: b.on, fields: b.type === 'hero' ? { title: 'Мой текст' } : b.fields, question: b.question }));
+    t = await api('PUT', editUrl(target.id), ownerTok, { blocks: filled });
+    assert.strictEqual(t.status, 200, 'Заполнить можно');
+    assert.strictEqual(t.body.page.blocks[0].fields.title, 'Мой текст');
+    for (const changed of [filled.slice(0, -2).concat(filled.slice(-1)), [filled[0], filled[2], filled[1], filled[3]], [...filled.slice(0, -1), { type: 'inside' }, filled[filled.length - 1]], filled.map(b => (b.type === 'why' ? { ...b, on: false } : b))]) {
+      const res = await api('PUT', editUrl(target.id), ownerTok, { blocks: changed });
+      assert.strictEqual(res.status, 403);
+      assert.strictEqual(res.body.code, 'STRUCTURE_LOCKED');
+    }
+    config.features = savedFeatures;
+  });
+
   // ---------------- Marketplace in the new look (step 2 of «Внедрение дизайна», mockups MK-Catalog / MK-States) ----------------
   // The real screen files run in a sandbox with small stand-ins for the store, the server and the flags
   function loadMarketplace({ features = ['design-v2', 'funnels'], remote = {}, failed = {}, funnels = null } = {}) {
     const vm = require('vm');
     const notified = [];
     const window = {
-      document: { documentElement: { getAttribute: () => null, setAttribute() {}, removeAttribute() {} }, head: { appendChild() {} }, getElementById: () => null, createElement: () => ({}) },
+      document: { documentElement: { getAttribute: () => null, setAttribute() {}, removeAttribute() {} }, head: { appendChild() {} }, getElementById: () => null, createElement: () => ({}), addEventListener() {} },
       funnelStore: { data: { remote: { niches: { sections: [{ id: 'health', label: 'Здоровье и питание' }], niches: [{ id: 'n1', name: 'Нутрициология', section: 'health', experts: 2, templates: 2 }] }, ...remote } }, notify: () => notified.push(1) },
       smartFlowApi: { readyFunnels: { catalogue: async () => (funnels || { funnels: [] }) } }
     };
@@ -5252,7 +6359,7 @@ async function runAllTests() {
     { id: 'p2', slug: 's2', name: '<b>Ерлан</b>', offer: 'Разбор бизнеса', priceMode: 'free', niche: null, reviews: null }
   ];
 
-  await test('103. Маркетплейс в новом виде: вкладки, поиск, фильтры и плитки специалистов — те же данные', async () => {
+  await test('125. Маркетплейс в новом виде: вкладки, поиск, фильтры и плитки специалистов — те же данные', async () => {
     const m = loadMarketplace({ remote: { marketplace: sampleSellers } });
     const html = m.render();
     for (const cls of ['ds-tabs', 'ds-search', 'ds-chips', 'ds-tiles-grid', 'ds-tile']) assert.ok(html.includes(cls), cls);
@@ -5274,7 +6381,7 @@ async function runAllTests() {
     assert.ok(!old.includes('ds-tile') && old.includes('glass-card-3d'));
   });
 
-  await test('104. Маркетплейс в новом виде: загрузка, пусто, ошибка — по правилу четырёх состояний', async () => {
+  await test('126. Маркетплейс в новом виде: загрузка, пусто, ошибка — по правилу четырёх состояний', async () => {
     // Loading: the skeleton in the shape of tiles, not «Загружаю…»
     let html = loadMarketplace({ remote: { marketplace: null } }).render();
     assert.ok(html.includes('aria-busy="true"') && html.includes('ds-tiles-grid') && !html.includes('Загружаю'));
@@ -5314,7 +6421,7 @@ async function runAllTests() {
     assert.ok(notes.length >= 2, 'the screen is redrawn on both changes');
   });
 
-  await test('105. Маркетплейс → «Шаблоны ИИ‑продавцов» в новом виде: строки как в MK-Catalog, только настоящие цифры', async () => {
+  await test('127. Маркетплейс → «Шаблоны ИИ‑продавцов» в новом виде: строки как в MK-Catalog, только настоящие цифры', async () => {
     const funnels = { funnels: [
       { id: 'f1', title: 'Курс через урок', author: { name: 'Автор' }, niche: 'Нутрициология', nicheId: 'n1', nicheSection: 'health', steps: [{ title: 'a' }, { title: 'b' }, { title: 'c' }, { title: 'd' }, { title: 'e' }], priceLabel: '10%', priceTypeLabel: '% с продаж', results: { experts: 31, salesShare: 7 } },
       { id: 'f2', title: '<i>Новый</i>', author: { name: 'Автор 2' }, niche: '', steps: [{ title: 'a' }, { title: 'b' }, { title: 'c' }], priceLabel: 'Бесплатно', priceTypeLabel: '', results: { experts: 1, salesShare: null } },

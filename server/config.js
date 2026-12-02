@@ -46,12 +46,28 @@ const config = {
   features: listOf(process.env.FEATURES),
   betaUsers: listOf(process.env.BETA_USERS),
 
+  // Telegram выключен (решение владелицы 1 дек.: SmartFlow отделяется от Telegram). Код весь на месте: включить —
+  // TELEGRAM_ENABLED=1 в Railway и window.SF_TELEGRAM_ENABLED = true в index.html. Пока выключен: вход через Telegram
+  // закрыт, бот ничего не отправляет, ссылки ведут на сайт (app.techsmartflow.com/?startapp=…), а не на t.me.
+  telegramEnabled: /^(1|true|on|yes)$/i.test(String(process.env.TELEGRAM_ENABLED || '').trim()),
+
   // Security & Telegram Auth
   telegramBotToken: process.env.TELEGRAM_BOT_TOKEN || '',
   jwtSecret: resolveJwtSecret(),
   jwtExpiresIn: '7d',
   // Signed in from a browser or the installed app (by e-mail): no Telegram to sign in again on every open
   webJwtExpiresIn: '90d',
+  // Живой лендинг (docs/LIVE-LANDING.md): гость без входа — один на устройство на все лендинги, пропуск на 30 дней;
+  // при входе всё, что он сделал на страницах, переносится в аккаунт
+  guestJwtExpiresIn: '30d',
+  landingGuestAiPerDay: Math.max(0, parseInt(process.env.LANDING_GUEST_AI_PER_DAY || '5', 10) || 0),
+  landingGuestAiPerIp: Math.max(0, parseInt(process.env.LANDING_GUEST_AI_PER_IP || '30', 10) || 0),
+  // Новых гостей с одного адреса в час (защита от того, кто плодит гостей)
+  landingGuestsPerIpHour: 20,
+  // Cloudflare Turnstile («я не робот») при выдаче гостя: проверяется, только если ключ есть в Railway
+  turnstileSecretKey: (process.env.TURNSTILE_SECRET_KEY || '').trim(),
+  // Модель ИИ для окошек «Под вас» на лендинге; по умолчанию как у SI
+  landingModel: (process.env.LANDING_MODEL || process.env.OPENAI_MODEL || 'gpt-4o-mini').trim(),
 
   // Letters (the sign-in code; later — important notifications): Resend (resend.com). RESEND_API_KEY in Railway;
   // MAIL_FROM — the sender on the domain confirmed in Resend
@@ -110,7 +126,10 @@ const config = {
   amplitudeRegion: /^us$/i.test((process.env.AMPLITUDE_REGION || '').trim()) ? 'us' : 'eu',
   // A client's time zone when the phone has not told it yet (minutes east of UTC; Almaty = 300).
   // Messages to clients (broadcasts, follow-ups) go only 9:00–21:00 by the client's time.
-  defaultTzOffset: Number.isFinite(parseInt(process.env.DEFAULT_TZ_OFFSET_MINUTES, 10)) ? parseInt(process.env.DEFAULT_TZ_OFFSET_MINUTES, 10) : 300,
+  // Пояс неизвестен — Нью-Йорк, главный рынок (решение владелицы 1 дек.), с летним временем; DEFAULT_TZ_NAME меняет пояс,
+  // DEFAULT_TZ_OFFSET_MINUTES — старый способ (одна цифра без летнего времени), если задан — главнее
+  defaultTzOffset: Number.isFinite(parseInt(process.env.DEFAULT_TZ_OFFSET_MINUTES, 10)) ? parseInt(process.env.DEFAULT_TZ_OFFSET_MINUTES, 10) : null,
+  defaultTzName: (process.env.DEFAULT_TZ_NAME || 'America/New_York').trim(),
 
   // Оплаты через платформу (Whop for Platforms, сначала песочница): server/services/payments/settings.js.
   // Без явного WHOP_ENV (sandbox / production) оплаты не запускаются; ручной режим работает всегда.

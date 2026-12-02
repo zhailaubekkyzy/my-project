@@ -16,6 +16,7 @@ scheduler.register('buddy-reminders', require('./services/buddy-service').runRem
 scheduler.register('meeting-reminders', require('./services/calendar-service').runMeetingReminders);
 scheduler.register('broadcasts', require('./services/broadcast-service').runBroadcasts);
 scheduler.register('buddy-welcome', require('./services/welcome-service').runWelcomes);
+scheduler.register('guest-cleanup', require('./services/landing-service').runGuestCleanup);
 const errorHandler = require('./middleware/error-handler');
 const { renderIndexHtml } = require('./asset-version');
 
@@ -56,7 +57,8 @@ app.use(cors({
   // https://smartflow.pages.dev. Unset → any origin (auth uses Bearer tokens, not cookies).
   origin: config.corsOrigins.length ? config.corsOrigins : '*',
   methods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization'],
+  // X-Time-Zone / X-Tz-Offset: the device's time zone with every request (server/services/tz-service.js)
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Time-Zone', 'X-Tz-Offset'],
   maxAge: 86400 // let browsers cache the preflight for a day
 }));
 // Slow answers go to the Railway logs: «[SmartFlow Slow] GET /api/chat 3200ms»
@@ -116,6 +118,8 @@ app.get('/api/health', async (req, res) => {
       push: { configured: require('./services/push-service').isConfigured() },
       // true = the «Войти через Google» button is shown (GOOGLE_CLIENT_ID)
       google: { configured: Boolean(config.googleClientId) },
+      // Telegram выключен по решению владелицы 1 дек.; включить — TELEGRAM_ENABLED=1 (и флаг в index.html)
+      telegram: { enabled: config.telegramEnabled },
       // Payments through the platform (Whop, sandbox first): env = sandbox / production / null (payments off);
       // only "set / not set" for the key and the webhook secret — never the values
       payments: require('./services/payments').status(),
@@ -153,6 +157,7 @@ app.use('/api/groups', require('./routes/groups'));
 app.use('/api/communities', require('./routes/communities'));
 app.use('/api/ready-funnels', require('./routes/ready-funnels'));
 app.use('/api/push', require('./routes/push'));
+app.use('/api/landing', require('./routes/landing'));
 
 // Serve ONLY the public frontend assets. The repository root also holds server code,
 // package.json, migrations and scripts — none of it may be reachable over HTTP.

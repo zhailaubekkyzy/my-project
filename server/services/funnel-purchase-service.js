@@ -111,6 +111,9 @@ async function toPurchase(row, view = 'expert') {
     renewalRequested: Boolean(row.renewal_requested_at),
     renewalNote: row.renewal_note || '',
     confirmedAt: row.confirmed_at || null,
+    // Оплачено через SmartFlow (Whop): подписка продлевается сама, «Я оплатил(а)» не нужно
+    online: Boolean(row.payment_order_id),
+    paymentOrderId: view === 'expert' ? (row.payment_order_id || null) : undefined,
     createdAt: row.created_at
   };
   if (view === 'expert') {
@@ -252,6 +255,9 @@ async function launch(expertId, purchaseId, { businessId = null, productId = nul
   }
   try {
     const out = await apply(expertId, purchaseId, project.id, materials, brainAccess);
+    // Живой лендинг шаблона (если у продавца шаблона он есть): набор блоков задал автор, эксперт заполняет
+    const source = await db.get('SELECT source_project_id FROM ready_funnels WHERE id = ?', [row.funnel_id]).catch(() => null);
+    await require('./landing-editor').copyFromTemplate(source && source.source_project_id, project.id, row.funnel_id).catch(() => false);
     return { ...out, projectId: project.id };
   } catch (err) {
     await db.run('DELETE FROM projects WHERE id = ?', [project.id]); // nothing half-made stays behind

@@ -257,6 +257,26 @@ function readCardFields(body, project) {
  * GET /api/projects/:projectId
  * Get details of a specific project (requires funnel:read permission)
  */
+// ---------- Живой лендинг: редактор в Офисе (docs/LIVE-LANDING.md, раздел 8) ----------
+const landingEditor = require('../services/landing-editor');
+const landingRoute = (fn, status = 200) => async (req, res, next) => {
+  try {
+    res.status(status).json(await fn(req));
+  } catch (err) {
+    if (err instanceof require('../services/landing-service').LandingError) {
+      return res.status(err.status).json({ error: err.status === 404 ? 'not_found' : (err.status === 403 ? 'forbidden' : 'bad_request'), code: err.code, message: err.message });
+    }
+    next(err);
+  }
+};
+// Владелец и помощник (только смотрит); править, собирать черновик, публиковать и смотреть цифры — владелец
+router.get('/:id/landing', landingRoute((req) => landingEditor.view(req.user.userId, req.params.id)));
+router.put('/:id/landing', landingRoute((req) => landingEditor.save(req.user.userId, req.params.id, req.body || {})));
+router.post('/:id/landing/draft', landingRoute((req) => landingEditor.draft(req.user.userId, req.params.id), 201));
+router.post('/:id/landing/publish', landingRoute((req) => landingEditor.setStatus(req.user.userId, req.params.id, true)));
+router.post('/:id/landing/unpublish', landingRoute((req) => landingEditor.setStatus(req.user.userId, req.params.id, false)));
+router.get('/:id/landing/stats', landingRoute((req) => landingEditor.stats(req.user.userId, req.params.id, req.query.days)));
+
 router.get('/:projectId', requireProjectPermission('funnel:read'), async (req, res) => {
   res.json({
     ...projectService.decorateProject(req.project),

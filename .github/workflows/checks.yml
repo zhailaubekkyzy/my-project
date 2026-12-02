@@ -56,6 +56,20 @@ jobs:
           TEST_DATABASE_URL: postgresql://postgres:test@localhost:5432/smartflow_test
           PGSSLMODE: disable
 
+  landing-browser:
+    name: Живой лендинг в браузере
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:landing
+
   build:
     name: Сборка для Cloudflare
     runs-on: ubuntu-latest

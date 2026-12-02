@@ -15,6 +15,9 @@ const { PaymentProviderError } = require('./provider');
 const name = 'whop';
 const TIMESTAMP_TOLERANCE_SECONDS = 5 * 60;
 const REQUEST_TIMEOUT_MS = 20000;
+// Версия ответов Whop: та же, что в официальной библиотеке @whop/sdk 2.8.1, по которой сверены поля
+// (без неё Whop отвечает в версии по умолчанию, и поля могут прийти в другом виде)
+const API_VERSION_DATE = '2026-11-13-1';
 
 function settings() {
   return config.payments.whop;
@@ -60,6 +63,7 @@ async function request(method, path, body = null) {
       headers: {
         Authorization: `Bearer ${s.apiKey}`,
         Accept: 'application/json',
+        'Api-Version-Date': API_VERSION_DATE,
         ...(body ? { 'Content-Type': 'application/json' } : {})
       },
       body: body ? JSON.stringify(body) : undefined,
@@ -180,25 +184,37 @@ function sellerStatus(account) {
 // Страница оплаты с подпиской на подаккаунте продавца (прямое списание) и комиссией платформы.
 // application_fee_amount — сумма в основных единицах валюты (0.05 = 5 центов), по документации Whop
 // «applies to subsequent payments on recurring variants» — это и проверяем.
-async function createSubscriptionCheckout({ accountId, title, priceMinor, feeMinor, billingPeriodDays, currency = 'usd', metadata = {} }) {
+// «Продукт» на подаккаунте продавца: без него Whop не создаёт подписку («you must pass in product details»)
+async function createProduct({ accountId, title, metadata = {} }) {
+  const res = await request('POST', '/products', { account_id: accountId, title: String(title || 'SmartFlow').slice(0, 80), visibility: 'hidden', metadata });
+  if (!res || !res.id) throw new PaymentProviderError('Whop не создал продукт', { provider: name });
+  return res.id;
+}
+
+/**
+ * Страница оплаты: прямое списание на подаккаунт продавца, комиссия платформы — application_fee_amount.
+ * recurring: подписка каждые billingPeriodDays дней; иначе разовая оплата.
+ * metadata копируется Whop в платежи и подписки — по ней вебхук находит наш заказ.
+ */
+async function createCheckout({ accountId, productId, title, priceMinor, feeMinor, recurring, billingPeriodDays = 30, currency = 'usd', metadata = {}, redirectUrl }) {
   const major = (minor) => Number((minor / 100).toFixed(2));
-  const res = await request('POST', '/checkout_configurations', {
+  const variant = {
     account_id: accountId,
-    metadata,
-    variant: {
-      account_id: accountId,
-      title,
-      billing_type: 'renewal',
-      billing_period: billingPeriodDays,
-      initial_price: major(priceMinor),
-      renewal_price: major(priceMinor),
-      currency,
-      application_fee_amount: major(feeMinor),
-      force_create_new_plan: true
-    }
-  });
-  if (!res || !res.id) throw new PaymentProviderError('Whop не создал страницу оплаты', { provider: name });
-  return { id: res.id, purchaseUrl: res.purchase_url || null, variantId: res.variant && res.variant.id ? res.variant.id : null };
+    product_id: productId || undefined,
+    title: String(title || '').slice(0, 80) || undefined,
+    billing_type: recurring ? 'renewal' : 'one_time',
+    initial_price: major(priceMinor),
+    currency,
+    application_fee_amount: major(feeMinor),
+    force_create_new_plan: true
+  };
+  if (recurring) {
+    variant.billing_period = billingPeriodDays;
+    variant.renewal_price = major(priceMinor);
+  }
+  const res = await request('POST', '/checkout_configurations', { account_id: accountId, metadata, redirect_url: redirectUrl || undefined, variant });
+  if (!res || !res.id || !res.purchase_url) throw new PaymentProviderError('Whop не создал страницу оплаты', { provider: name });
+  return { id: res.id, purchaseUrl: res.purchase_url, variantId: res.variant && res.variant.id ? res.variant.id : null };
 }
 
 async function getCheckout(checkoutId) {
@@ -220,8 +236,12 @@ async function paymentFees(paymentId) {
   return Array.isArray(res && res.data) ? res.data : [];
 }
 
-async function cancelMembership(membershipId) {
-  return request('POST', `/memberships/${encodeURIComponent(membershipId)}/cancel`, { cancel_at_period_end: false, reason: 'SmartFlow: test subscription' });
+async function getPayment(paymentId) {
+  return request('GET', `/payments/${encodeURIComponent(paymentId)}`);
+}
+
+async function cancelMembership(membershipId, { atPeriodEnd = false, reason = 'SmartFlow' } = {}) {
+  return request('POST', `/memberships/${encodeURIComponent(membershipId)}/cancel`, { cancel_at_period_end: atPeriodEnd, reason });
 }
 
 // Событие Whop → наш словарь (provider.js, EVENT_TYPES)
@@ -250,10 +270,13 @@ module.exports = {
   getAccount,
   accountLink,
   sellerStatus,
-  createSubscriptionCheckout,
+  createProduct,
+  createCheckout,
   getCheckout,
   listPayments,
   paymentFees,
+  getPayment,
   cancelMembership,
-  TIMESTAMP_TOLERANCE_SECONDS
+  TIMESTAMP_TOLERANCE_SECONDS,
+  API_VERSION_DATE
 };

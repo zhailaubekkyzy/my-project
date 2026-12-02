@@ -121,7 +121,8 @@ const clone = (value) => JSON.parse(JSON.stringify(value));
 
 // Link that opens this copy's Mini App on a screen: t.me/<bot>/app?startapp=<param>.
 // The working bot until the server has told its own (the test copy has another bot).
-const DEFAULT_APP_LINK = 'https://t.me/smartflow_ai_support_bot/app';
+// Telegram выключен (window.SF_TELEGRAM_ENABLED = false в index.html): ссылки ведут на этот же сайт
+const DEFAULT_APP_LINK = window.SF_TELEGRAM_ENABLED ? 'https://t.me/smartflow_ai_support_bot/app' : `${location.origin}/`;
 function appLink(param) {
   const base = window.funnelStore?.data?.app?.appLink || DEFAULT_APP_LINK;
   return param ? `${base}?startapp=${param}` : base;
@@ -211,7 +212,7 @@ class Store {
 
   setSessionExpired(err) {
     this.data.auth.status = 'expired';
-    this.data.auth.error = err?.message || 'Сессия Telegram Mini App истекла';
+    this.data.auth.error = err?.message || 'Сессия истекла';
     this.saveData();
   }
 

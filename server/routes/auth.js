@@ -11,6 +11,7 @@ const supportService = require('../services/support-service');
 const appInfo = require('../services/app-info');
 const config = require('../config');
 const db = require('../db');
+const landingService = require('../services/landing-service');
 
 /**
  * POST /api/auth/telegram
@@ -18,6 +19,14 @@ const db = require('../db');
  */
 router.post('/telegram', async (req, res, next) => {
   try {
+    // Telegram выключен (решение владелицы 1 дек.): вход только по почте и через Google
+    if (!config.telegramEnabled) {
+      return res.status(403).json({
+        error: 'forbidden',
+        code: 'TELEGRAM_DISABLED',
+        message: 'Вход через Telegram выключен. Войдите по почте или через Google.'
+      });
+    }
     const { initData } = req.body;
 
     if (!initData) {
@@ -71,6 +80,8 @@ router.post('/telegram', async (req, res, next) => {
       await partnerService.recordVisit(user, verification.startParam, !knownBefore).catch(err => console.warn('[SmartFlow links]', err.message));
     }
     const token = authService.generateSessionToken(user);
+    // Живой лендинг: всё, что человек сделал на страницах до входа (гостем), — в его аккаунт
+    const claimed = await landingService.claimFromToken(req.body.guestToken, user.id);
 
     // Fetch user projects and subscription
     const projects = await projectService.getUserProjects(user.id);
@@ -82,7 +93,8 @@ router.post('/telegram', async (req, res, next) => {
       app: await appInfo.forUser(user.id),
       projects,
       subscription,
-      signedUp: !knownBefore // первый вход: без ссылки телефон открывает Маркетплейс
+      signedUp: !knownBefore, // первый вход: без ссылки телефон открывает Маркетплейс
+      claimed
     });
   } catch (err) {
     next(err);
@@ -121,13 +133,15 @@ router.post('/email/verify', emailRoute(async (req, res) => {
   await db.run('UPDATE users SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ?', [user.id]);
   analytics.capture('app_opened', user.id, { method: 'email', signed_up: Boolean(user.created) });
   const token = authService.generateSessionToken(user, { expiresIn: config.webJwtExpiresIn });
+  const claimed = await landingService.claimFromToken((req.body || {}).guestToken, user.id);
   res.json({
     token,
     user: await supportService.sessionUser(user),
     app: await appInfo.forUser(user.id),
     projects: await projectService.getUserProjects(user.id),
     subscription: await subscriptionService.getPlatformSubscription(user.id),
-    signedUp: Boolean(user.created)
+    signedUp: Boolean(user.created),
+    claimed
   });
 }));
 
@@ -150,13 +164,15 @@ router.post('/google', async (req, res, next) => {
     }
     await db.run('UPDATE users SET last_seen_at = CURRENT_TIMESTAMP WHERE id = ?', [user.id]);
     analytics.capture('app_opened', user.id, { method: 'google', signed_up: Boolean(user.created) });
+    const claimed = await landingService.claimFromToken((req.body || {}).guestToken, user.id);
     res.json({
       token: authService.generateSessionToken(user, { expiresIn: config.webJwtExpiresIn }),
       user: await supportService.sessionUser(user),
       app: await appInfo.forUser(user.id),
       projects: await projectService.getUserProjects(user.id),
       subscription: await subscriptionService.getPlatformSubscription(user.id),
-      signedUp: Boolean(user.created)
+      signedUp: Boolean(user.created),
+      claimed
     });
   } catch (err) {
     if (err instanceof googleLogin.GoogleLoginError) return res.status(err.status).json({ error: 'bad_request', code: err.code, message: err.message });
