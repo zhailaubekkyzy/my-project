@@ -355,7 +355,7 @@
     if (p.status === 'pending') {
       return `<div class="glass-card-3d p-4 space-y-2 text-xs">
         <div class="font-bold text-brand">${percent ? 'Ждём согласия автора' : 'Ждём, когда автор подтвердит оплату'}</div>
-        <div class="text-[11px] text-ink-2">Мы сообщим у Бадди и в Telegram. Обычно это занимает до дня.</div>
+        <div class="text-[11px] text-ink-2">Мы сообщим у Бадди. Обычно это занимает до дня.</div>
         ${writeAuthor}
       </div>`;
     }

@@ -78,7 +78,7 @@
     SF.openIn('chats', 'group', { id: groupId });
   };
   SF.actions.newGroup = () => {
-    if (!SF.data.signedIn()) return showToast('Откройте приложение в Telegram, чтобы создать группу');
+    if (!SF.data.signedIn()) return showToast('Войдите в SmartFlow, чтобы создать группу');
     picker = { selected: new Map(), query: '', results: null };
     SF.push('group-new', {}, 'chats');
   };
@@ -470,7 +470,7 @@
   };
 
   function renderGroup(state, groupId) {
-    if (!SF.data.signedIn()) return SF.emptyState('assistant', 'Откройте приложение в Telegram', 'Группы доступны после входа через Telegram.');
+    if (!SF.data.signedIn()) return SF.emptyState('assistant', 'Войдите в SmartFlow', 'Группы доступны после входа.');
     if (SF.data.isMissing(state, `group:${groupId}`)) return SF.emptyState('assistant', 'Группа не найдена', 'Возможно, вы вышли из неё или вас удалили.');
     const data = state.remote.groupThreads[groupId];
     if (!data) return '<div class="text-xs text-muted">Загружаю…</div>';
@@ -808,7 +808,7 @@
   // ---------------- Screen: an invitation link ----------------
   const previews = {};
   function renderJoin(state, code) {
-    if (!SF.data.signedIn()) return SF.emptyState('assistant', 'Откройте приложение в Telegram', 'Вступить в группу можно после входа через Telegram.');
+    if (!SF.data.signedIn()) return SF.emptyState('assistant', 'Войдите в SmartFlow', 'Вступить в группу можно после входа.');
     const p = previews[code];
     if (!p) return '<div class="text-xs text-muted">Загружаю…</div>';
     if (p.error) return SF.emptyState('assistant', 'Ссылка не работает', SF.esc(p.error));

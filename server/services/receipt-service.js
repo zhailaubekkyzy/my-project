@@ -77,7 +77,7 @@ async function saveReceipt(project, client, buffer, userId) {
     `INSERT INTO direct_inquiries (id, project_id, client_id, business_id, lead_name, lead_username, reason, urgency, status, is_demo)
      VALUES (?, ?, ?, ?, ?, ?, ?, 'urgent', 'waiting', 0)`,
     [`inq_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`, project.id, client.id, client.business_id || null,
-      client.name || 'Клиент Telegram', client.username || null, 'Прислал(а) чек об оплате — проверьте и подтвердите']
+      client.name || 'Клиент', client.username || null, 'Прислал(а) чек об оплате — проверьте и подтвердите']
   );
   await chatService.clientEvent(project, client, 'receipt_sent', { type: 'client', userId });
 
@@ -161,7 +161,7 @@ async function reviewReceipt(project, client, receiptId, action, member) {
  */
 async function shareContact(project, client, userId, response) {
   const check = authService.verifyTelegramInitData(String(response || ''), 24 * 3600);
-  if (!check.valid) throw new ReceiptError('Telegram не подтвердил контакт. Обновите Telegram и попробуйте ещё раз.', 400, 'CONTACT_NOT_SIGNED');
+  if (!check.valid) throw new ReceiptError('Не удалось подтвердить контакт. Попробуйте ещё раз.', 400, 'CONTACT_NOT_SIGNED');
   let contact = null;
   try { contact = JSON.parse(new URLSearchParams(String(response)).get('contact') || 'null'); } catch (e) {}
   const telegramId = await telegramBot.telegramIdOfUser(userId);

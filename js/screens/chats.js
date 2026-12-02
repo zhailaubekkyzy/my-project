@@ -300,8 +300,8 @@
     } catch (err) {
       close();
       showToast(kind === 'video'
-        ? 'Нет доступа к камере. Разрешите камеру и микрофон для Telegram в настройках телефона.'
-        : 'Нет доступа к микрофону. Разрешите микрофон для Telegram в настройках телефона.');
+        ? 'Нет доступа к камере. Разрешите камеру и микрофон для этого приложения в настройках телефона или браузера.'
+        : 'Нет доступа к микрофону. Разрешите микрофон для этого приложения в настройках телефона или браузера.');
       return;
     }
     overlay.querySelector('[data-rec-cancel]').onclick = () => { if (personRec) personRec.controller.cancel(); close(); };
@@ -315,7 +315,7 @@
 
   function renderPerson(state, userId) {
     if (!SF.data.signedIn()) {
-      return SF.emptyState('assistant', 'Откройте приложение в Telegram', 'Переписка доступна после входа через Telegram.');
+      return SF.emptyState('assistant', 'Войдите в SmartFlow', 'Переписка доступна после входа.');
     }
     if (SF.data.isMissing(state, `person:${userId}`)) return SF.emptyState('assistant', 'Человек не найден', 'Возможно, ссылка устарела.');
     const data = state.remote.personThreads[userId];
@@ -379,7 +379,7 @@
 
   SF.actions.openPerson = (userId) => {
     if (!SF.data.signedIn()) {
-      showToast('Откройте приложение в Telegram, чтобы писать людям');
+      showToast('Войдите в SmartFlow, чтобы писать людям');
       return;
     }
     if (userId === store().data.me.id) {
@@ -628,9 +628,19 @@
     }
   };
 
-  function renderChat(state, slug) {
+  // Живой лендинг: перед первым сообщением со страницы — «Перенесено со страницы <Имя>» (docs/LIVE-LANDING.md, 6.5)
+  function landingDivider(consultant) {
+    const who = (consultant && consultant.author && consultant.author.name) || (consultant && consultant.name) || '';
+    return `<div class="flex justify-center"><span class="px-3 py-1 rounded-full text-[11px] font-semibold" style="background:var(--ds-teal-tint);color:var(--ds-teal-tint-ink)">Перенесено со страницы <span data-no-tr>${SF.esc(who)}</span></span></div>`;
+  }
+  function withLandingDivider(messages, consultant, slug) {
+    const first = messages.findIndex(m => m.landingKind);
+    return messages.map((m, i) => (i === first ? landingDivider(consultant) : '') + bubble(m, consultant, slug)).join('');
+  }
+
+  function renderChat(state, slug, route = {}) {
     if (!SF.data.signedIn()) {
-      return SF.emptyState('assistant', 'Откройте приложение в Telegram', 'Переписка с SI-продавцом доступна после входа через Telegram.');
+      return SF.emptyState('assistant', 'Войдите в SmartFlow', 'Переписка с SI-продавцом доступна после входа.');
     }
     const consultant = state.remote.cards[slug];
     const thread = state.remote.messages[slug];
@@ -641,6 +651,7 @@
     const messages = thread ? thread.messages : [];
 
     return `
+      ${route.fromLanding ? `<button type="button" onclick="SF.actions.backToLanding('${SF.js(slug)}')" class="self-start text-xs font-semibold text-muted flex items-center gap-1"><i data-lucide="chevron-left" class="w-4 h-4"></i>Вернуться на страницу</button>` : ''}
       ${buyBanner(state, slug, consultant, messages)}
       ${thread && thread.demo ? `<div class="mx-1 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/50 text-[11px] text-ink leading-snug"><b class="text-amber-500">Пример: ${SF.esc(thread.demo.title)}.</b> Проверка шаблона — SI отвечает так, будто его купил этот бизнес. Это не настоящий клиент и не настоящие цифры.</div>` : ''}
       ${altOffers(slug, thread)}
@@ -665,7 +676,7 @@
         </div>` : ''}
 
       <div class="glass-card-3d p-3 flex flex-col space-y-2.5 chat-fill overflow-y-auto" id="chat-scroll">
-        ${messages.map(m => bubble(m, consultant, slug)).join('')}
+        ${withLandingDivider(messages, consultant, slug)}
         <div id="si-typing" class="${messages.length ? 'hidden' : ''} flex items-end gap-1.5">
           <img src="${SF.photoSrc(consultant?.photoUrl, SF.MASCOTS.consultant)}" alt="" class="mascot-avatar object-cover" />
           <div class="typing-dots"><span class="text-[10px] text-muted font-medium mr-1.5">печатает</span><div class="typing-dot"></div><div class="typing-dot"></div><div class="typing-dot"></div></div>
@@ -694,7 +705,7 @@
   }
 
   // ---------------- SI-assistant: complaints and suggestions ----------------
-  const ACK_TEXT = 'Спасибо, записал! Передам команде SmartFlow. Ответ придёт сюда и в Telegram.';
+  const ACK_TEXT = 'Спасибо, записал! Передам команде SmartFlow. Ответ придёт сюда.';
 
   // Messages of the support chat: the greeting, then my messages from the server with the team's
   // answers; messages that did not reach the server stay on this phone (state.chats.assistant).
@@ -737,7 +748,7 @@
         <input type="text" name="text" data-keep="assistant-input" maxlength="2000" autocomplete="off" placeholder="Жалоба, предложение или вопрос..." class="flex-1 bg-card border border-line-2 rounded-xl px-3 py-2.5 text-xs text-ink placeholder-faint focus:outline-none focus:border-[#81D8D0]" />
         <button type="submit" class="p-2.5 rounded-xl btn-3d-tiffany flex items-center justify-center" aria-label="Отправить"><i data-lucide="send" class="w-4 h-4"></i></button>
       </form>
-      ${state.me.supportCode ? `<div class="text-[10px] text-faint text-center">Ваш номер в поддержке: ${SF.esc(state.me.supportCode)}. К сообщению автоматически прикладываются модель телефона, версия Telegram и коды последних ошибок — без ваших переписок.</div>` : ''}
+      ${state.me.supportCode ? `<div class="text-[10px] text-faint text-center">Ваш номер в поддержке: ${SF.esc(state.me.supportCode)}. К сообщению автоматически прикладываются модель телефона и коды последних ошибок — без ваших переписок.</div>` : ''}
     `;
   }
 
@@ -757,6 +768,22 @@
     } catch (err) {
       started[slug] = false;
     }
+  }
+
+  // Кнопка блока «Запись» живого лендинга после входа (6.6): запись — окно записи этого чата; остальное — текст
+  // кнопки первым сообщением клиента (дальше — как в обычном чате: оплата, «Купить», вопросы)
+  function landingCta(route, slug) {
+    const kind = route.landingCta;
+    const label = String(route.landingCtaLabel || '').trim();
+    SF.patch({ landingCta: null });
+    if (kind === 'book') { SF.actions.openBooking(slug); return; }
+    if (!label) return;
+    setTimeout(() => {
+      const input = document.querySelector('[data-keep="chat-input"]');
+      if (!input || !input.form) return;
+      input.value = label;
+      SF.actions.sendChat({ preventDefault() {}, target: input.form }, slug);
+    }, 300);
   }
 
   SF.actions.openChat = (slug, { entry } = {}) => {
@@ -787,7 +814,7 @@
       SF.data.myChats();
       if (res.limitReached) showToast('SI ответил на всё, что мог. Нажмите «Связаться с человеком»');
     } catch (err) {
-      showToast(err.status === 401 ? 'Войдите заново через Telegram' : SF.withErrorCode('Не отправилось. Проверьте интернет и попробуйте ещё раз', err));
+      showToast(err.status === 401 ? 'Войдите заново' : SF.withErrorCode('Не отправилось. Проверьте интернет и попробуйте ещё раз', err));
     } finally {
       sending = false;
       SF.scrollToBottom('chat-scroll');
@@ -800,7 +827,7 @@
       await api().requestHuman(slug, 'Клиент нажал «Связаться с человеком»');
       SF.data.invalidate(`messages:${slug}`);
       SF.data.chatMessages(slug);
-      showToast('Эксперт получил ваш запрос в Telegram и ответит здесь');
+      showToast('Эксперт получил ваш запрос и ответит здесь');
     } catch (err) {
       showToast(SF.withErrorCode('Не получилось отправить запрос. Попробуйте ещё раз', err));
     }
@@ -1025,7 +1052,7 @@
     } catch (err) {
       voice = null;
       showToast(err && err.name === 'NotAllowedError'
-        ? 'Разрешите доступ к микрофону для Telegram в настройках телефона'
+        ? 'Разрешите доступ к микрофону для этого приложения в настройках телефона или браузера'
         : 'Не получилось включить микрофон');
     }
   };
@@ -1097,7 +1124,7 @@
         error = err;
       }
     } else {
-      error = new Error('Откройте приложение в Telegram');
+      error = new Error('Войдите в SmartFlow');
     }
     if (error) {
       s.addAssistantMessage('me', text, { unsent: true });
@@ -1120,7 +1147,7 @@
       if (SF.groups.owns(route.screen)) return SF.groups.render(route, state);
       if (route.screen === 'person') return renderPerson(state, route.id);
       if (route.screen !== 'chat') return renderList(state);
-      return route.slug === ASSISTANT ? renderAssistant(state) : renderChat(state, route.slug);
+      return route.slug === ASSISTANT ? renderAssistant(state) : renderChat(state, route.slug, route);
     },
     afterRender(route, state) {
       if (SF.groups.owns(route.screen)) {
@@ -1156,7 +1183,8 @@
       SF.data.chatMessages(slug);
       SF.data.myReview(slug);
       const thread = state.remote.messages[slug];
-      if (thread && !thread.messages.length) startChat(slug);
+      if (route.landingCta) landingCta(route, slug);
+      else if (thread && !thread.messages.length) startChat(slug);
       const chat = (state.remote.chats || []).find(c => c.slug === slug);
       if (chat) store().markChatSeen(slug, chat.lastActivity);
       SF.data.poll(`chat:${slug}`, () => {

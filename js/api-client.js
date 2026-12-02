@@ -69,14 +69,18 @@
       ...(options.headers || {})
     };
 
-    if (sessionToken) {
-      headers['Authorization'] = `Bearer ${sessionToken}`;
+    // options.authToken — свой пропуск для этого запроса (живой лендинг: пропуск гостя); такой 401 не значит,
+    // что вход в приложение закончился
+    const ownToken = Object.prototype.hasOwnProperty.call(options, 'authToken');
+    const token = ownToken ? options.authToken : sessionToken;
+    if (token) {
+      headers['Authorization'] = `Bearer ${token}`;
       Object.assign(headers, timeZoneHeaders());
     }
 
     // Never wait forever: a reading request gives up after 20 s; sending (an SI reply, a file,
     // a voice message) may take longer, up to 90 s. options.timeoutMs overrides.
-    const { timeoutMs, ...fetchOptions } = options;
+    const { timeoutMs, authToken, ...fetchOptions } = options;
     const method = String(options.method || 'GET').toUpperCase();
     const limit = timeoutMs || (method === 'GET' ? 20000 : 90000);
     const controller = new AbortController();
@@ -119,7 +123,7 @@
         if (res.status === 401) {
           // Session expired or invalid
           console.warn('[SmartFlow API] 401 Unauthorized:', data);
-          if (onSessionExpiredCallback) {
+          if (onSessionExpiredCallback && !ownToken) {
             onSessionExpiredCallback(data);
           }
         }
@@ -150,7 +154,22 @@
     }
   }
 
+  // Живой лендинг (docs/LIVE-LANDING.md): пропуск гостя — один на устройство на все лендинги. Любой вход несёт его,
+  // сервер переносит всё, что гость сделал на страницах, в аккаунт; после входа пропуск больше не нужен.
+  const GUEST_KEY = 'sf_guest_token';
+  function guestTokenNow() {
+    try { return localStorage.getItem(GUEST_KEY) || undefined; } catch (e) { return undefined; }
+  }
+  function signedInWith(res) {
+    if (res && res.token) {
+      apiClient.setToken(res.token);
+      try { localStorage.removeItem(GUEST_KEY); } catch (e) { /* nothing to remove */ }
+    }
+    return res;
+  }
+
   const apiClient = {
+    GUEST_KEY,
     getToken() {
       return sessionToken;
     },
@@ -177,12 +196,9 @@
     async loginWithTelegram(initData, role = 'expert') {
       const res = await apiFetch('/api/auth/telegram', {
         method: 'POST',
-        body: JSON.stringify({ initData, role })
+        body: JSON.stringify({ initData, role, guestToken: guestTokenNow() })
       });
-      if (res.token) {
-        this.setToken(res.token);
-      }
-      return res;
+      return signedInWith(res);
     },
 
     async loginDev(role = 'expert', userId = null) {
@@ -202,9 +218,8 @@
       return await apiFetch('/api/auth/email/start', { method: 'POST', body: JSON.stringify({ email, lang }) });
     },
     async emailLoginVerify(email, code) {
-      const res = await apiFetch('/api/auth/email/verify', { method: 'POST', body: JSON.stringify({ email, code }) });
-      if (res.token) this.setToken(res.token);
-      return res;
+      const res = await apiFetch('/api/auth/email/verify', { method: 'POST', body: JSON.stringify({ email, code, guestToken: guestTokenNow() }) });
+      return signedInWith(res);
     },
 
     // Sign-in through Google (part 3): the id_token Google returned + the one-time number this device sent
@@ -212,9 +227,40 @@
       return await apiFetch('/api/auth/google/config');
     },
     async googleLogin(idToken, nonce) {
-      const res = await apiFetch('/api/auth/google', { method: 'POST', body: JSON.stringify({ idToken, nonce }) });
-      if (res.token) this.setToken(res.token);
-      return res;
+      const res = await apiFetch('/api/auth/google', { method: 'POST', body: JSON.stringify({ idToken, nonce, guestToken: guestTokenNow() }) });
+      return signedInWith(res);
+    },
+
+    // Живой лендинг: token — пропуск вошедшего или гостя (или null — только читать страницу)
+    landing: {
+      async page(slug, token) {
+        return await apiFetch(`/api/landing/${encodeURIComponent(slug)}`, { authToken: token || null });
+      },
+      async view(slug, token, blockIndex) {
+        return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/view`, { method: 'POST', authToken: token || null, timeoutMs: 20000, body: JSON.stringify(blockIndex == null ? {} : { blockIndex }) });
+      },
+      async guest(lang) {
+        return await apiFetch('/api/landing/guest', { method: 'POST', authToken: null, timeoutMs: 20000, body: JSON.stringify({ lang }) });
+      },
+      async answer(slug, token, blockId, option) {
+        return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/answer`, { method: 'POST', authToken: token, timeoutMs: 20000, body: JSON.stringify({ blockId, option }) });
+      },
+      async cta(slug, token) {
+        return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/cta`, { method: 'POST', authToken: token || null, timeoutMs: 20000, body: '{}' });
+      },
+      async ask(slug, token, body) {
+        return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/ask`, { method: 'POST', authToken: token, body: JSON.stringify(body) });
+      }
+    },
+
+    // Живой лендинг: редактор в Офисе (владелец правит, помощник смотрит)
+    landingEditor: {
+      async get(projectId) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing`); },
+      async save(projectId, body) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing`, { method: 'PUT', body: JSON.stringify(body) }); },
+      // ИИ собирает страницу до 3 минут
+      async draft(projectId) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing/draft`, { method: 'POST', body: '{}', timeoutMs: 180000 }); },
+      async publish(projectId, on) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing/${on ? 'publish' : 'unpublish'}`, { method: 'POST', body: '{}' }); },
+      async stats(projectId, days) { return await apiFetch(`/api/projects/${encodeURIComponent(projectId)}/landing/stats?days=${encodeURIComponent(days)}`); }
     },
 
     async getMe() {

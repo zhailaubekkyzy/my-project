@@ -1,5 +1,5 @@
 // server/routes/landing.js - Живой лендинг AI-продавца (docs/LIVE-LANDING.md).
-// Шаг 1: гость без входа. Страница, ответы на вопросы и окошки «Под вас» — следующие шаги (раздел 16 ТЗ).
+// Шаг 1: гость без входа. Шаг 2: страница, вопросы после блоков, окошки «Под вас» (ИИ).
 const express = require('express');
 const router = express.Router();
 const landingService = require('../services/landing-service');
@@ -39,5 +39,86 @@ router.post('/guest', async (req, res, next) => {
     next(err);
   }
 });
+
+// Кто пришёл: вошедший человек, действующий гость или никто (страницу читать можно и без пропуска)
+async function whoOf(req) {
+  const header = req.headers.authorization || '';
+  if (!header.startsWith('Bearer ')) return null;
+  const decoded = authService.verifySessionToken(header.split(' ')[1]);
+  if (!decoded || !decoded.userId) return null;
+  if (require('../services/support-service').isBlocked(decoded.userId)) return null;
+  if (decoded.guest) {
+    const guest = await landingService.activeGuest(decoded.userId);
+    return guest ? { userId: guest.id, guest: true } : null;
+  }
+  return { userId: decoded.userId, guest: false };
+}
+
+const handle = (fn) => async (req, res, next) => {
+  try {
+    await fn(req, res);
+  } catch (err) {
+    if (err instanceof landingService.LandingError) {
+      return res.status(err.status).json({ error: err.status === 404 ? 'not_found' : 'bad_request', code: err.code, message: err.message, ...(err.window ? { window: err.window } : {}) });
+    }
+    next(err);
+  }
+};
+
+// Действие на странице (ответ, вопрос) — только с пропуском: гостя или вошедшего
+async function requireWho(req, res) {
+  const who = await whoOf(req);
+  if (!who) {
+    res.status(401).json({ error: 'unauthorized', code: 'AUTH_REQUIRED', message: 'Нужен пропуск гостя: POST /api/landing/guest' });
+    return null;
+  }
+  return who;
+}
+
+/**
+ * GET /api/landing/:slug — страница (без пропуска тоже) и, с пропуском, что человек на ней уже сделал (me).
+ * Не опубликована — 404 LANDING_NOT_PUBLISHED; продавец выключен или скрыт командой — 404 NOT_FOUND.
+ */
+router.get('/:slug', handle(async (req, res) => {
+  const { project, view } = await landingService.pageFor(req.params.slug);
+  const who = await whoOf(req);
+  res.json({ page: view, me: who ? await landingService.myState(project, view, who.userId) : null, isTeam: who ? await landingService.isTeam(project, who.userId) : false });
+}));
+
+/** POST /api/landing/:slug/view { blockIndex? } — открыли страницу / дошли до блока (для «Где уходят»). */
+router.post('/:slug/view', handle(async (req, res) => {
+  const { project, view } = await landingService.pageFor(req.params.slug);
+  const who = await whoOf(req);
+  const blockIndex = (req.body || {}).blockIndex;
+  // Открытие страницы считается всем, даже без пропуска (цифры эксперта: «Открыли страницу»)
+  if (blockIndex === undefined || blockIndex === null) await require('../services/landing-editor').countOpen(project, who && who.userId);
+  if (who) await landingService.noteProgress(project, view, who.userId, blockIndex);
+  res.json({ ok: true });
+}));
+
+/** POST /api/landing/:slug/cta — нажали кнопку блока «Запись» (цифры эксперта, без имён). */
+router.post('/:slug/cta', handle(async (req, res) => {
+  const { project } = await landingService.pageFor(req.params.slug);
+  const who = await whoOf(req);
+  await require('../services/landing-editor').countCta(project, who && who.userId);
+  res.json({ ok: true });
+}));
+
+/** POST /api/landing/:slug/answer { blockId, option } — ответ на вопрос после блока (ответ эксперта, без ИИ). */
+router.post('/:slug/answer', handle(async (req, res) => {
+  const who = await requireWho(req, res);
+  if (!who) return;
+  res.status(201).json(await landingService.answerQuestion(req.params.slug, who.userId, req.body || {}));
+}));
+
+/**
+ * POST /api/landing/:slug/ask { text, currentBlockId, windowId?, pick?, retry? } — окошко «Под вас».
+ * Лимит гостя — 429 GUEST_LIMIT (вопрос сохранён: после входа { windowId, retry: true } получит ответ).
+ */
+router.post('/:slug/ask', handle(async (req, res) => {
+  const who = await requireWho(req, res);
+  if (!who) return;
+  res.status(201).json(await landingService.ask(req.params.slug, who, req.body || {}, clientIp(req)));
+}));
 
 module.exports = router;

@@ -75,6 +75,7 @@ router.get('/overview', async (req, res, next) => {
         openai: siEngine.isConfigured(),
         openaiModel: config.openaiModel,
         bot: Boolean(config.telegramBotToken),
+        telegram: config.telegramEnabled,
         mail: require('../services/mail-service').isConfigured(),
         push: require('../services/push-service').isConfigured(),
         paymentsEnv: require('../services/payments').status().whop.env,

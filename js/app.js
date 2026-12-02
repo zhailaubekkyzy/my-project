@@ -19,12 +19,38 @@ const TABS = [
 // Новичок без ссылки (решение владелицы 24 нояб.): первый экран — Маркетплейс, а Бадди пишет через минуту
 // (сервер, welcome-service.js). Пришёл по ссылке (SI-продавец, карточка, приглашение…) — ссылка решает сама.
 const startParamNow = () => window.Telegram?.WebApp?.initDataUnsafe?.start_param || new URLSearchParams(location.search).get('startapp');
+// Живой лендинг (docs/LIVE-LANDING.md, 6.5): со страницы /l/<slug> человек ушёл входить или в «Чаты» — после входа
+// открывается его переписка с этим AI-продавцом (там всё, что он сделал на странице; сервер перенёс гостя)
+const LANDING_RETURN = 'sf_landing_return';
+function peekLandingReturn() {
+  try {
+    const v = JSON.parse(sessionStorage.getItem(LANDING_RETURN) || 'null');
+    if (v && /^[a-z0-9][a-z0-9-]{0,63}$/.test(String(v.slug || '')) && Date.now() - Number(v.at || 0) < 3600000) return v;
+  } catch (e) { /* нет хранилища — нет возврата */ }
+  return null;
+}
+function openLandingReturn() {
+  const back = peekLandingReturn();
+  try { sessionStorage.removeItem(LANDING_RETURN); } catch (e) { /* ok */ }
+  if (!back) return false;
+  SF.openIn('chats', 'chat', { slug: back.slug, fromLanding: true, landingCta: back.cta || null, landingCtaLabel: back.ctaLabel || '' });
+  return true;
+}
+SF.actions = SF.actions || {};
+SF.actions.backToLanding = (slug) => {
+  const back = peekLandingReturn();
+  try { sessionStorage.removeItem(LANDING_RETURN); } catch (e) { /* ok */ }
+  const to = slug || (back && back.slug);
+  if (to) location.assign(`/l/${encodeURIComponent(to)}`);
+};
+
 function afterSignIn(res) {
   // Signed up in the browser (from the home page with ?lang=, or by this device's choice): the server keeps that
   // language, so Buddy's welcome and notifications come in it too. In Telegram, Telegram's language decides.
   if (res && res.signedUp && !SF.inTelegram() && !(res.user && res.user.langChosen)) {
     window.smartFlowApi.setLanguage(SF.lang()).catch(() => {});
   }
+  if (openLandingReturn()) return true;
   if (!res || !res.signedUp || startParamNow()) return false;
   SF.go('marketplace');
   window.smartFlowApi.buddyWelcome().catch(() => {});
@@ -73,6 +99,7 @@ async function initTelegramAuth() {
       try {
         store.setAuth(await api.getMe());
         SF.webPush.sync();
+        openLandingReturn();
         return;
       } catch (err) {
         if (err.status === 401 || err.status === 403) api.clearToken();
@@ -101,13 +128,17 @@ const login = { step: 'email', email: '', busy: false, error: '', resendAt: 0, g
 // one-time numbers kept on this device: the server checks nonce inside Google's answer.
 const GOOGLE_KEY = 'sf_google_login';
 SF.actions.loginGoogle = () => {
-  if (!login.google) return;
+  if (login.google) SF.startGoogleLogin(login.google);
+};
+// Тот же вход со шторки живого лендинга (у неё свой clientId из /api/auth/google/config)
+SF.startGoogleLogin = (clientId) => {
+  if (!clientId) return;
   const rnd = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
   // The link the person came by (?startapp=…) survives the trip to Google and back
   const pending = { nonce: rnd(), state: rnd(), startapp: startParamNow() || null };
   try { sessionStorage.setItem(GOOGLE_KEY, JSON.stringify(pending)); } catch (e) { /* the check below will fail honestly */ }
   const params = new URLSearchParams({
-    client_id: login.google,
+    client_id: clientId,
     redirect_uri: `${location.origin}/`,
     response_type: 'id_token',
     scope: 'openid email profile',
@@ -179,6 +210,7 @@ function renderLogin() {
             Войти через Google
           </button>` : ''}
         <div class="text-center text-[11px] text-faint">Письмо не пришло? Проверьте «Спам».</div>
+        ${peekLandingReturn() ? `<button type="button" onclick="SF.actions.backToLanding()" class="w-full text-center text-xs text-muted underline">← Вернуться на страницу</button>` : ''}
         <div class="text-center text-[11px] text-faint" data-no-tr>
           <a href="/privacy" target="_blank" rel="noopener" class="underline">Privacy Policy</a> ·
           <a href="/terms" target="_blank" rel="noopener" class="underline">Terms of Service</a>
@@ -598,6 +630,7 @@ SF.openIn = (tab, screen, params = {}) => {
 //   J_<code>        → an invitation link to a group: «Вступить»
 //   K_<communityId> → a community in «Комьюнити» (its link; notifications about requests and payments)
 //   KP_<postId>     → a post of a community with its comments (notifications about comments, announcements)
+//   L_<slug>        → the live landing of that AI-seller (also the address /l/<slug>; js/screens/landing.js)
 // Prefixes are uppercase, so they never clash with slugs (always lowercase).
 function handleStartParam() {
   const tg = window.Telegram?.WebApp;
@@ -607,7 +640,11 @@ function handleStartParam() {
 // The same places open from a notification in Buddy (it keeps the bot button's start param)
 SF.openStartParam = (param) => {
   if (!param || !/^[A-Za-z0-9_-]{1,64}$/.test(param)) return;
-  if (param.startsWith('C_')) {
+  if (param.startsWith('L_')) {
+    // Живой лендинг AI-продавца: своя страница на весь экран (из уведомления — тоже)
+    const slug = SF.landing && SF.landing.slugFromLocation({ pathname: '', search: `?startapp=${param}` });
+    if (slug) SF.landing.start(slug);
+  } else if (param.startsWith('C_')) {
     SF.openIn('marketplace', 'consultant', { id: param.slice(2) });
   } else if (param.startsWith('P_')) {
     SF.openIn('marketplace', 'person', { id: param.slice(2) });
@@ -664,6 +701,8 @@ let lastRouteKey = null;
 function renderApp(state) {
   const container = document.getElementById('app-root');
   if (!container) return;
+  // Живой лендинг рисует себя сам (js/screens/landing.js)
+  if (SF.landing && SF.landing.active) return;
   // Outside Telegram and not signed in: only the sign-in screen
   if (state.auth?.status === 'login') {
     if (!container.querySelector('#login-email, #login-code')) drawLogin();
@@ -832,7 +871,25 @@ function renderScreenError(code) {
 
 SF.actions.openSupport = () => SF.openIn('chats', 'chat', { slug: 'assistant' });
 
+// Telegram выключен (index.html: window.SF_TELEGRAM_ENABLED = false): приложение работает как сайт
+SF.telegram = () => Boolean(window.SF_TELEGRAM_ENABLED);
+
 function renderSessionExpired() {
+  // Вне Telegram (сайт, приложение на экране): сессия по почте или Google закончилась — снова экран входа
+  if (!SF.inTelegram()) {
+    return `
+    <div class="fixed inset-0 z-50 bg-ink/40 backdrop-blur-md flex items-center justify-center p-4">
+      <div class="w-full max-w-md bg-card border border-line rounded-3xl p-6 shadow-2xl text-center space-y-4">
+        <img src="${SF.MASCOTS.assistant}" alt="" class="w-20 h-20 mx-auto" />
+        <div>
+          <h3 class="text-lg font-bold text-ink">Сессия завершена</h3>
+          <p class="text-xs text-muted mt-1">Все ваши данные сохранены на сервере SmartFlow. Войдите снова, чтобы продолжить.</p>
+        </div>
+        <button onclick="window.funnelStore.setNeedLogin()" class="w-full py-3 rounded-2xl btn-3d-tiffany text-sm font-bold">Войти снова</button>
+      </div>
+    </div>
+  `;
+  }
   return `
     <div class="fixed inset-0 z-50 bg-ink/40 backdrop-blur-md flex items-center justify-center p-4">
       <div class="w-full max-w-md bg-card border border-line rounded-3xl p-6 shadow-2xl text-center space-y-4">
@@ -870,6 +927,16 @@ function syncTelegramBackButton(visible) {
 document.addEventListener('DOMContentLoaded', () => {
   // Telegram.WebApp.ready()/expand() are called inline in index.html, right after the splash.
   window.funnelStore.subscribe(renderApp);
+  // Живой лендинг /l/<slug> (или ?startapp=L_<slug>): отдельная страница, читать можно без входа.
+  // В Telegram сначала автоматический вход — тогда всё пишется сразу в аккаунт.
+  const tgParam = window.Telegram?.WebApp?.initDataUnsafe?.start_param;
+  const landingSlug = SF.landing && (SF.landing.slugFromLocation(location) ||
+    (tgParam ? SF.landing.slugFromLocation({ pathname: '', search: `?startapp=${encodeURIComponent(tgParam)}` }) : null));
+  if (landingSlug) {
+    if (SF.inTelegram()) initTelegramAuth().finally(() => SF.landing.start(landingSlug));
+    else SF.landing.start(landingSlug);
+    return;
+  }
   handleStartParam();
   renderApp(window.funnelStore.data);
   initTelegramAuth();
