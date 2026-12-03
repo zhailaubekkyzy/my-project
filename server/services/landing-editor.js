@@ -306,8 +306,10 @@ async function copyFromTemplate(sourceProjectId, targetProjectId, funnelId) {
 // ---------- Цифры (8 п.7) ----------
 
 // Открытия считаются всем (и тем, кто только читал); люди бизнеса — нет
-async function countOpen(project, userId) {
+async function countOpen(project, userId, { guest = false, inTelegram = false } = {}) {
   if (userId && await landing.isTeam(project, userId)) return;
+  // is_guest — не вошедший (гость или читатель без пропуска)
+  require('./analytics-service').capture('landing_viewed', userId || null, { consultant_id: project.id, is_guest: Boolean(guest || !userId), in_telegram: Boolean(inTelegram) });
   const day = today();
   const res = await db.run('UPDATE landing_views SET opens = opens + 1 WHERE project_id = ? AND day = ?', [project.id, day]);
   if (!res || !res.changes) {
@@ -317,6 +319,7 @@ async function countOpen(project, userId) {
 }
 async function countCta(project, userId) {
   if (userId && await landing.isTeam(project, userId)) return;
+  require('./analytics-service').capture('landing_cta_clicked', userId || null, { consultant_id: project.id, cta_kind: require('./marketplace-service').ctaKindOf(project) });
   const day = today();
   const res = await db.run('UPDATE landing_views SET cta = cta + 1 WHERE project_id = ? AND day = ?', [project.id, day]);
   if (!res || !res.changes) {
@@ -372,4 +375,11 @@ async function stats(userId, projectId, daysRaw) {
   };
 }
 
-module.exports = { access, view, save, setStatus, draft, plainDraft, copyFromTemplate, countOpen, countCta, stats, missingOf };
+// Открыли шторку входа (кнопка «Чат», «Продолжить в чате», «Войти» при лимите, «Запись»)
+const AUTH_FROM = ['header', 'window', 'limit', 'book'];
+async function authOpened(project, userId, from) {
+  if (userId && await landing.isTeam(project, userId)) return;
+  require('./analytics-service').capture('landing_auth_opened', userId || null, { consultant_id: project.id, from: AUTH_FROM.includes(from) ? from : 'header' });
+}
+
+module.exports = { authOpened, access, view, save, setStatus, draft, plainDraft, copyFromTemplate, countOpen, countCta, stats, missingOf };

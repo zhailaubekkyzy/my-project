@@ -612,7 +612,7 @@
     st.current = currentIndex();
     drawTrack();
     // Открытие — один раз, и без пропуска тоже (сам эксперт и помощник не считаются: это решает сервер)
-    api().landing.view(st.slug, token()).catch(() => {});
+    api().landing.opened(st.slug, token(), Boolean(SF.inTelegram && SF.inTelegram())).catch(() => {});
     // Вопросы без ответа (лимит гостя): вошедшему ИИ отвечает сам
     if (st.signedIn) st.windows.filter(w => w.unanswered).forEach(w => sendWindow(w, { windowId: w.id, retry: true }));
   }
@@ -644,7 +644,7 @@
   }
 
   // Вопрос ИИ: окошко сразу перед текущим блоком, лента едет к нему; ответ сервера может перенести окошко (6.3)
-  function ask(text, { pick = false } = {}) {
+  function ask(text, { pick = false, from = 'input' } = {}) {
     text = String(text || '').trim().slice(0, 500);
     if (!text || st.sending || st.status !== 'ok') return;
     const cur = st.page.blocks[currentIndex()] || st.page.blocks[0];
@@ -655,7 +655,7 @@
     drawBar();
     const el = placeWindow(w);
     scrollToEl(el);
-    sendWindow(w, { text, pick });
+    sendWindow(w, { text, pick, from: pick ? 'pick' : from });
   }
 
   async function sendWindow(w, extra) {
@@ -719,7 +719,7 @@
     if (!w || st.sending || !w.server) return;
     w.picked.push(label);
     w.options = [];
-    sendWindow(w, { text: label, windowId: w.id, pick: String(w.id).startsWith('wp_') || undefined });
+    sendWindow(w, { text: label, windowId: w.id, pick: String(w.id).startsWith('wp_') || undefined, from: 'window_option' });
   }
 
   function retry(id) {
@@ -772,6 +772,7 @@
   function chat(from, extra = {}) {
     if (st.signedIn) return toChats(extra);
     st.sheet = { from, text: extra.text || '', then: extra };
+    api().landing.authOpened(st.slug, token(), from).catch(() => {});
     drawSheet();
     if (st.google === undefined && api().googleConfig) {
       st.google = null;
@@ -843,7 +844,7 @@
     chip(text) {
       if (text === PICK_TEXT) { st.used.add(text); SF.landing.pick(); return; }
       st.used.add(text);
-      ask(SF.t ? SF.t(text) : text);
+      ask(SF.t ? SF.t(text) : text, { from: 'chip' });
     },
     submit(e) {
       e.preventDefault();

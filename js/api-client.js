@@ -239,6 +239,12 @@
       async view(slug, token, blockIndex) {
         return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/view`, { method: 'POST', authToken: token || null, timeoutMs: 20000, body: JSON.stringify(blockIndex == null ? {} : { blockIndex }) });
       },
+      async opened(slug, token, inTelegram) {
+        return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/view`, { method: 'POST', authToken: token || null, timeoutMs: 20000, body: JSON.stringify({ inTelegram: Boolean(inTelegram) }) });
+      },
+      async authOpened(slug, token, from) {
+        return await apiFetch(`/api/landing/${encodeURIComponent(slug)}/auth-opened`, { method: 'POST', authToken: token || null, timeoutMs: 20000, body: JSON.stringify({ from }) });
+      },
       async guest(lang) {
         return await apiFetch('/api/landing/guest', { method: 'POST', authToken: null, timeoutMs: 20000, body: JSON.stringify({ lang }) });
       },

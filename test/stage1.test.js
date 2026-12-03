@@ -6577,6 +6577,58 @@ async function runAllTests() {
     assert.ok(none.includes('Ничего не нашлось') && none.includes('Сбросить поиск'));
   });
 
+  await test('132. События живого лендинга (утверждены владелицей 3 дек.): 8 названий, без имён и текстов; эксперт на своей странице не считается', async () => {
+    const sent = [];
+    const ana = require('../server/services/analytics-service');
+    ana._setClientForTests({ capture: (e) => sent.push(e) });
+    config.features = ['live-landing:all'];
+    try {
+      const seller = await makeSeller('События лендинга');
+      await db.run(`UPDATE projects SET faq = ?, cta_kind = 'book' WHERE id = ?`, [JSON.stringify([{ q: 'Можно вернуть деньги?', a: 'Да, 7 дней.' }]), seller.id]);
+      const q = { text: 'Что главное?', options: [{ label: 'Срывы', answer: 'Понятно.' }, { label: 'Вес', answer: 'Ясно.' }] };
+      await landingService.savePage(seller.id, { status: 'published', blocks: [{ type: 'hero', fields: { title: 'Есть спокойно' }, question: q }, { type: 'why', fields: { title: 'Почему', text: 'Привычки' } }, { type: 'faq' }, { type: 'book' }] });
+      const url = (tail) => `/api/landing/${seller.slug}${tail}`;
+      // Эксперт смотрит как клиент — ни одного события
+      await api('POST', url('/view'), landExpert.token, {});
+      await api('POST', url('/answer'), landExpert.token, { blockId: 'hero', option: 0 });
+      await api('POST', url('/ask'), landExpert.token, { text: 'Можно вернуть деньги?', currentBlockId: 'hero', from: 'chip' });
+      await api('POST', url('/cta'), landExpert.token, {});
+      await api('POST', url('/auth-opened'), landExpert.token, { from: 'header' });
+      assert.deepStrictEqual(sent.filter(e => e.event.startsWith('landing_')).map(e => e.event), [], 'Проверка экспертом не считается');
+      // Клиент: открыл, дошёл до блока, ответил, спросил, упёрся в лимит, открыл шторку, нажал «Записаться», вошёл
+      await api('POST', url('/view'), null, { inTelegram: false });
+      const g = await newGuest();
+      await api('POST', url('/view'), g.token, { blockIndex: 1 });
+      await api('POST', url('/answer'), g.token, { blockId: 'hero', option: 1 });
+      await api('POST', url('/ask'), g.token, { text: 'Можно вернуть деньги?', currentBlockId: 'hero', from: 'chip' });
+      const savedLimit = config.landingGuestAiPerDay;
+      config.landingGuestAiPerDay = 1;
+      assert.strictEqual((await api('POST', url('/ask'), g.token, { text: 'Ещё вопрос', currentBlockId: 'why' })).status, 429);
+      config.landingGuestAiPerDay = savedLimit;
+      await api('POST', url('/auth-opened'), g.token, { from: 'limit' });
+      await api('POST', url('/cta'), g.token, {});
+      const user = await landingLogin('landing.events@example.com', g.token);
+      const ev = (name) => sent.filter(e => e.event === name).map(e => e.properties);
+      assert.deepStrictEqual(ev('landing_viewed').map(p => [p.consultant_id, p.is_guest, p.in_telegram]), [[seller.id, true, false]]);
+      assert.deepStrictEqual(ev('landing_block_reached').map(p => [p.block, p.index]), [['why', 1]]);
+      assert.deepStrictEqual(ev('landing_question_answered').map(p => [p.block, p.option_index]), [['hero', 1]]);
+      assert.deepStrictEqual(ev('landing_ai_asked').map(p => [p.from, p.block, p.handoff]), [['chip', 'faq', false]]);
+      assert.deepStrictEqual(ev('landing_guest_limit').map(p => p.consultant_id), [seller.id]);
+      assert.deepStrictEqual(ev('landing_auth_opened').map(p => p.from), ['limit']);
+      assert.deepStrictEqual(ev('landing_cta_clicked').map(p => p.cta_kind), ['book']);
+      const claimed = ev('landing_claimed');
+      assert.strictEqual(claimed.length, 1);
+      assert.strictEqual(claimed[0].clients_moved, 1);
+      assert(claimed[0].messages_moved >= 5);
+      // Без личных данных: ни имён, ни текстов, ни внутренних id людей
+      const all = JSON.stringify(sent.filter(e => e.event.startsWith('landing_')));
+      for (const secret of ['Можно вернуть', 'Срывы', 'Вес', 'landing.events', user.user.id, g.guest.id]) assert(!all.includes(secret), `Нет «${secret}»`);
+    } finally {
+      ana._setClientForTests(null);
+      config.features = savedFeatures;
+    }
+  });
+
   await new Promise(resolve => httpServer.close(resolve));
 
   console.log('\n------------------------------------------------------');

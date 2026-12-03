@@ -91,8 +91,18 @@ router.post('/:slug/view', handle(async (req, res) => {
   const who = await whoOf(req);
   const blockIndex = (req.body || {}).blockIndex;
   // Открытие страницы считается всем, даже без пропуска (цифры эксперта: «Открыли страницу»)
-  if (blockIndex === undefined || blockIndex === null) await require('../services/landing-editor').countOpen(project, who && who.userId);
+  if (blockIndex === undefined || blockIndex === null) {
+    await require('../services/landing-editor').countOpen(project, who && who.userId, { guest: Boolean(who && who.guest), inTelegram: (req.body || {}).inTelegram === true });
+  }
   if (who) await landingService.noteProgress(project, view, who.userId, blockIndex);
+  res.json({ ok: true });
+}));
+
+/** POST /api/landing/:slug/auth-opened { from } — открыли шторку входа (событие landing_auth_opened, без имён). */
+router.post('/:slug/auth-opened', handle(async (req, res) => {
+  const { project } = await landingService.pageFor(req.params.slug);
+  const who = await whoOf(req);
+  await require('../services/landing-editor').authOpened(project, who && who.userId, String((req.body || {}).from || ''));
   res.json({ ok: true });
 }));
 

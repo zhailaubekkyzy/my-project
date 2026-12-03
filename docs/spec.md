@@ -402,9 +402,11 @@ PostHog и Amplitude уже подключены. Ниже — минимум с
 **Цифры эксперта** (Офис → продавец → «Лендинг», 7 или 30 дней): открыли страницу, ответили на вопрос, спросили ИИ,
 вошли и перешли в чат, нажали «Записаться», где уходят (до какого блока дошли). Маркетолог в шаблоне этих цифр пока не видит (по ТЗ — те же цифры без имён; не сделано).
 
-**Не решено:** названия событий PostHog и Амплитуды для лендинга (предложены в `docs/LIVE-LANDING.md`, раздел 14:
-`landing_viewed`, `landing_block_reached`, `landing_question_answered`, `landing_ai_asked`, `landing_guest_limit`,
-`landing_auth_opened`, `landing_claimed`, `landing_cta_clicked`). Пока не утверждены — не отправляются.
+**События PostHog и Амплитуды (утверждены владелицей 3 дек.):** `landing_viewed`, `landing_block_reached`,
+`landing_question_answered`, `landing_ai_asked`, `landing_guest_limit`, `landing_auth_opened`, `landing_claimed`,
+`landing_cta_clicked` — свойства и когда приходят: `docs/ARCHITECTURE.md`, «Цифры: PostHog и Амплитуда».
+
+**Не сделано:** цифры лендинга для маркетолога в шаблоне (без имён).
 
 **Не делаем:** голосовые и фото на странице, разные страницы под каждого клиента, свой домен эксперта, SEO, A/B-тесты,
 версии страницы, связку гостя в браузере с аккаунтом Telegram, выдуманные отзывы, цифры и таймеры давления.
