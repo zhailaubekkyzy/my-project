@@ -209,8 +209,11 @@ async function claimFromToken(token, userId) {
   try {
     const guest = await guestFromToken(token);
     if (!guest) return null;
-    // Событие для цифр (landing_claimed, ТЗ п. 14) — после того как владелица утвердит названия
-    return await claimGuest(guest.id, userId);
+    const claimed = await claimGuest(guest.id, userId);
+    if (claimed && claimed.clients) {
+      require('./analytics-service').capture('landing_claimed', userId, { clients_moved: claimed.clients, messages_moved: claimed.messages });
+    }
+    return claimed;
   } catch (err) {
     console.error('[SmartFlow Landing] claim failed:', err.message);
     return null;
@@ -278,6 +281,7 @@ const MAX_BLOCKS = 12;
 const MAX_CHIPS = 6;
 const QUESTION_LIMIT = 500;
 const GO_SPECIAL = ['book', 'input'];
+const ASK_FROM = ['input', 'chip', 'pick', 'window_option'];
 const NO_ANSWER_TEXT = 'Точного ответа на странице нет, угадывать не буду. Передала вопрос эксперту — ответ придёт в Чаты.';
 const SELLER_LIMIT_TEXT = 'Дальше лучше спросить эксперта лично: нажмите «Продолжить в чате» — ответ придёт туда.';
 const GUEST_LIMIT_TEXT = 'Чтобы продолжить разговор, войдите — переписка и ответы сохранятся';
@@ -543,12 +547,16 @@ async function noteProgress(project, view, userId, blockIndex) {
   const index = Math.max(0, Math.min(view.blocks.length - 1, parseInt(blockIndex, 10) || 0));
   const block = view.blocks[index] ? view.blocks[index].id : null;
   const row = await db.get('SELECT * FROM landing_progress WHERE project_id = ? AND user_id = ?', [project.id, userId]);
+  // Человек впервые дошёл до блока (дальше, чем был) — событие landing_block_reached
+  const reached = () => require('./analytics-service').capture('landing_block_reached', userId, { consultant_id: project.id, block: block || '', index });
   if (!row) {
     await db.run('INSERT INTO landing_progress (project_id, user_id, max_block, max_index, views) VALUES (?, ?, ?, ?, 1)', [project.id, userId, block, index]);
+    if (blockIndex !== undefined && blockIndex !== null) reached();
   } else if (blockIndex === undefined || blockIndex === null) {
     await db.run('UPDATE landing_progress SET views = views + 1, last_at = CURRENT_TIMESTAMP WHERE project_id = ? AND user_id = ?', [project.id, userId]);
   } else if (index > Number(row.max_index)) {
     await db.run('UPDATE landing_progress SET max_index = ?, max_block = ?, last_at = CURRENT_TIMESTAMP WHERE project_id = ? AND user_id = ?', [index, block, project.id, userId]);
+    reached();
   }
 }
 
@@ -588,6 +596,9 @@ async function answerQuestion(slug, userId, { blockId, option } = {}) {
   const raw = normalizeBlocks(page.blocks).find(b => b.id === block.id);
   const rawOpt = raw && raw.question ? raw.question.options.find(o => o.label === opt.label) : null;
   await remember(lead, rawOpt && rawOpt.remember);
+  if (!(await isTeam(project, userId))) {
+    require('./analytics-service').capture('landing_question_answered', userId, { consultant_id: project.id, block: block.id, option_index: i });
+  }
   return { answer: opt.answer, go: opt.go, goLabel: opt.goLabel };
 }
 
@@ -683,6 +694,7 @@ async function ask(slug, who, body = {}, ip = '') {
   if (who.guest) {
     if ((await guestAiToday(who.userId)) >= config.landingGuestAiPerDay || ipCount(ip) >= config.landingGuestAiPerIp) {
       await saveQuestion(blockId);
+      require('./analytics-service').capture('landing_guest_limit', who.userId, { consultant_id: project.id });
       throw Object.assign(new LandingError(GUEST_LIMIT_TEXT, 429, 'GUEST_LIMIT'), { window: { ...base, pending: true } });
     }
   } else {
@@ -752,6 +764,11 @@ async function ask(slug, who, body = {}, ip = '') {
     await db.run('UPDATE conversations SET landing_block = ? WHERE client_id = ? AND landing_window = ?', [blockId, lead.id, windowId]);
   }
   if (result.handoff) await chat.askExpert(project, lead, text.slice(0, 300), text);
+  // Откуда вопрос: поле, подсказка, «Подобрать под меня», кнопка внутри окошка (повтор после входа — не новый вопрос)
+  if (!retry && !(await isTeam(project, who.userId))) {
+    const from = ASK_FROM.includes(body.from) ? body.from : (isPick ? 'pick' : (windowRows.length ? 'window_option' : 'input'));
+    require('./analytics-service').capture('landing_ai_asked', who.userId, { consultant_id: project.id, from, block: blockId, handoff: Boolean(result.handoff) });
+  }
   await chat.analyzeAndApply(project, lead, past, text).catch(() => {});
   return {
     window: {

@@ -719,6 +719,20 @@ Railway `POSTHOG_API_KEY` и `POSTHOG_HOST`; без ключа ничего не
 - События шлёт **только сервер** (приложение по-прежнему говорит только с сервером). **Личных данных нет**: человек —
   шифр `p_…` (хэш внутреннего id, не Telegram id), без имён, ников, телефонов, текстов и сумм; в свойствах — только id
   SI-продавца/бизнеса/шага, виды и числа (`safeProps`). Профили людей в PostHog не создаются.
+- **Живой лендинг** (`/l/<адрес>`; названия утверждены владелицей 3 дек.; `consultant_id` = id продавца). Эксперт и
+  помощник на своей странице не считаются. Цифры эксперта на экране «Лендинг» считаются из базы, не из PostHog.
+  `si_chat_started` для клиентов со страницы не приходит (у них переписка начата на странице) — для них смотреть
+  события ниже.
+  | Событие | Когда | Свойства | Где |
+  |---|---|---|---|
+  | `landing_viewed` | открыли страницу (и без входа) | `consultant_id`, `is_guest` (не вошёл), `in_telegram` | `landing-editor.countOpen` |
+  | `landing_block_reached` | человек с пропуском впервые дошёл до блока | `consultant_id`, `block`, `index` | `landing-service.noteProgress` |
+  | `landing_question_answered` | ответил на вопрос после блока | `consultant_id`, `block`, `option_index` | `landing-service.answerQuestion` |
+  | `landing_ai_asked` | спросил ИИ (повтор после входа не считается) | `consultant_id`, `from` (`input`/`chip`/`pick`/`window_option`), `block`, `handoff` | `landing-service.ask` |
+  | `landing_guest_limit` | гость упёрся в лимит ответов ИИ | `consultant_id` | `landing-service.ask` |
+  | `landing_auth_opened` | открыл шторку входа | `consultant_id`, `from` (`header`/`window`/`limit`/`book`) | `POST /api/landing/:slug/auth-opened` |
+  | `landing_claimed` | вошёл, гостевое перенесено (хоть одна переписка) | `clients_moved`, `messages_moved` | `landing-service.claimFromToken` |
+  | `landing_cta_clicked` | нажал кнопку блока «Запись» | `consultant_id`, `cta_kind` | `landing-editor.countCta` |
 - **Список событий** (одинаково в PostHog и Амплитуде; свойство `app_env` — у всех). Названия — договор с графиками:
   **без решения владелицы не переименовываем и не убираем** (см. `CLAUDE.md`, «Цифры: названия событий»).
 
